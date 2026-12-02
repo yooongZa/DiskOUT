@@ -40,7 +40,7 @@
 
 DiskOUT은 normal unmount(정상 마운트 해제)를 먼저 시도합니다. 수동 추출과 `추출하고 잠자기`는 쓰기 중이면 먼저 확인하고, 추출하지 못하면 이유와 다음 행동을 보여줍니다. Time Machine 디스크와 사용자가 제외한 디스크는 자동 추출하지 않습니다.
 
-추출·마운트·잠자기 자동화, 숫자 표시, 기본 캐릭터 13종은 무료입니다. 시즌 특별 캐릭터 팩만 일회성 유료 구매로 제공하며, 2026 할로윈 10종은 USD 3.90입니다. 구매한 캐릭터는 일 년 내내 사용할 수 있습니다. 환경설정 → 캐릭터의 드롭다운에서 선택하고 10종의 움직임을 미리 볼 수 있습니다.
+추출·마운트·잠자기 자동화, 숫자 표시, 기본 캐릭터 13종은 무료입니다. ‘2026 할로윈’과 ‘2026 크리스마스’는 각각 캐릭터 10종을 담은 팩으로, 가격은 팩당 미화 3.90달러이며 한 번만 결제합니다. 구매한 캐릭터는 일 년 내내 사용할 수 있습니다. 환경설정 → 캐릭터의 드롭다운에서 선택하고 10종의 움직임을 미리 볼 수 있습니다.
 
 ---
 
@@ -58,7 +58,7 @@ DiskOUT은 normal unmount(정상 마운트 해제)를 먼저 시도합니다. �
 
 1. DMG 더블클릭 → **응용 프로그램** 폴더로 드래그
 2. 첫 실행 시 macOS 가 한 번 묻습니다 → **열기** 클릭
-3. 메뉴바에 숫자 아이콘이 뜸 (꽂힌 외장이 없으면 `0`)
+3. 메뉴바에 기본 캐릭터와 마운트된 외장 드라이브 개수가 표시됩니다.
 
 ### 시스템 요구사항
 
@@ -106,7 +106,7 @@ DiskOUT이 관리하는 모든 추출은 Disk Arbitration(디스크 중재)의 `
 <details>
 <summary><b>무료인가요?</b></summary>
 
-추출·마운트·잠자기 자동화, 숫자 표시, 기본 캐릭터 13종은 무료입니다. 시즌 특별 캐릭터 팩만 일회성 유료 구매로 제공하며, 2026 할로윈 10종은 USD 3.90입니다. 구매한 캐릭터는 일 년 내내 사용할 수 있습니다. 환경설정 → 캐릭터의 드롭다운에서 선택하고 10종의 움직임을 미리 볼 수 있습니다.
+추출·마운트·잠자기 자동화, 숫자 표시, 기본 캐릭터 13종은 무료입니다. ‘2026 할로윈’과 ‘2026 크리스마스’는 각각 캐릭터 10종을 담은 팩으로, 가격은 팩당 미화 3.90달러이며 한 번만 결제합니다. 구매한 캐릭터는 일 년 내내 사용할 수 있습니다. 환경설정 → 캐릭터의 드롭다운에서 선택하고 10종의 움직임을 미리 볼 수 있습니다.
 
 </details>
 
@@ -147,7 +147,7 @@ DiskOUT 의 자동(잠자기) 추출은 정상 unmount 단계를 먼저 시도�
 
 ## 알려진 제한
 
-- **클램쉘 모드 (외장 모니터 + 전원 + 뚜껑 닫음)**: macOS가 잠들지 않더라도 raw lid-close(뚜껑 닫힘) 신호에서 자동 추출은 시작됩니다. 계속 작업할 예정이면 뚜껑 닫기 자동 추출을 꺼야 합니다.
+- **클램셸 모드**에서 외장 모니터로 작업하면 덮개를 닫아도 디스크를 계속 사용할 수 있습니다. 다시 연결한 SSD도 바로 마운트됩니다. Mac이 실제로 잠들면 잠자기 설정을 따릅니다.
 - **잠자기 원인 판별**: macOS public IOKit 알림은 Apple 메뉴·전원키·앱/명령 같은 정확한 요청자를 알려주지 않습니다. 원인을 active/unknown으로 판정해도 Whole normal은 실행하며, 원인 판별은 Force 허용 여부에만 사용합니다.
 - **사용 중 드라이브**: 수동 추출·뚜껑 닫기·“추출하고 잠자기”는 busy 응답 또는 2초 무응답 뒤 force unmount(강제 마운트 해제)를 1회 시도할 수 있어 진행 중인 작업이 끊길 위험이 있습니다. idle/display/forced sleep은 normal Whole만 사용합니다.
 - **잠자기 직후 케이블 분리**: 자동 추출의 clean callback(정상 완료 응답)이 오기 전에 케이블을 뽑거나 추출이 실패한 디스크를 뽑으면 macOS 비정상 추출 경고가 나타날 수 있습니다. 성공 알림을 확인한 뒤 분리해야 합니다.
@@ -179,7 +179,7 @@ DiskOUT 의 자동(잠자기) 추출은 정상 unmount 단계를 먼저 시도�
 | 전역 단축키 (마운트) | 기본 <kbd>⌃</kbd><kbd>⌘</kbd><kbd>E</kbd> — 마운트 안 된 외장 일괄 마운트. 환경설정에서 변경 가능 |
 | 우클릭 = 모두 추출 | 메뉴바 아이콘 우클릭 또는 ctrl+좌클릭. 환경설정 → Eject Behavior 에서 끄면 우클릭이 메뉴를 띄움 (실수 추출 방지 opt-out) |
 | **마운트 안 된 외장 마운트** | 메뉴에 "마운트 안 된 외장" 섹션 자동 노출 (후보 있을 때만). 클릭 = 마운트, <kbd>⌘</kbd>+클릭 = 마운트 + Finder 열기 |
-| **마운트/미마운트 상태 정합성** | `diskutil list -plist external` 한 snapshot(스냅샷)에서 mounted(마운트됨) / unmounted(마운트 안 됨)를 함께 계산해, 실제 마운트가 없는데 mounted 섹션에 남는 stale state(오래된 상태)를 줄임 |
+| **마운트/미마운트 상태 정합성** | Disk Arbitration에서 마운트된 드라이브와 마운트 해제된 드라이브를 함께 확인합니다. 앱 시작 직후 목록이 준비되기 전에는 `diskutil list -plist external`로 조회합니다. |
 | **디스크 종류 아이콘** | `diskutil info -plist` 의 SD card 신호가 확인되면 `sdcard` 아이콘, 그 외 외장은 `externaldrive` 계열 아이콘 사용 |
 | **시스템 잠자기 시** 자동 추출 | 환경설정 → 추출 동작에서 설정. idle sleep·Apple 메뉴/전원키·active/unknown 판정 모두 whole-disk DA normal unmount를 시도. 원인 판별은 Force 정책만 결정 |
 | **화면 꺼질 때도 자동 추출** (옵션) | 환경설정 → 추출 동작에서 설정, default OFF. `pmset sleep=0` (자동 sleep 끈) 환경의 도킹 분리 사고 방지. whole-disk DA normal unmount만 시도하고 화면이 켜지면 성공한 디스크를 재마운트 |
@@ -193,7 +193,7 @@ DiskOUT 의 자동(잠자기) 추출은 정상 unmount 단계를 먼저 시도�
 | **단축키 충돌 자동 정정** | 추출 / 마운트 / 추출하고 잠자기 단축키가 같은 preset 으로 저장되면 충돌 감지 + 다른 preset 으로 자동 이동 + alert |
 | **단축키·권한 안내** | 전역 단축키는 손쉬운 사용 권한 없이 동작합니다. 등록 충돌은 메뉴에서 안내하며, 알림 권한이 차단된 경우 시스템 설정으로 이동할 수 있습니다 |
 | **알림 세부 제어** | 전체 알림, 성공 알림, 실패 알림을 각각 토글. 기본은 모두 ON. macOS 시스템 설정에서 알림이 차단됐으면 상태를 표시하고 해당 설정을 바로 열 수 있음 |
-| **다국어 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 237개 키. 시스템 선호 언어 목록 전체에서 첫 지원 언어를 자동 선택하고, 모두 미지원이면 영어로 fallback. 환경설정 General → Language에서 시스템 따라가기 또는 명시 언어 선택 가능 |
+| **다국어 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 248개 키. 시스템 선호 언어 목록 전체에서 첫 지원 언어를 자동 선택하고, 모두 미지원이면 영어로 fallback. 환경설정 General → Language에서 시스템 따라가기 또는 명시 언어 선택 가능 |
 | **자동 업데이트 (Sparkle 2)** | 24시간 주기로 백그라운드 체크. 새 버전 발견 시 다이얼로그 안 띄우고 **메뉴바 아이콘에 작은 systemRed `●` + 메뉴 안 "X.Y.Z 업데이트…" 항목 (같은 빨간 점 prefix)** 으로만 표시 (gentle reminder). 사용자가 클릭하면 상태 메뉴를 닫은 뒤 Sparkle 확인을 시작하고, 확인 중·업데이트 안내·업데이트 없음/오류 modal 단계에서 전면 표시를 제한된 횟수로 다시 요청. EdDSA(Ed25519) + Apple Code Signing 이중 검증. appcast 호스팅은 GitHub Pages, DMG 호스팅은 GitHub Releases — 무료 운영 |
 | **Per-disk 자동 추출 제외** | 메뉴 하단 *"자동 추출 제외 디스크"* submenu 에서 디스크별 토글. Volume UUID 기반 (케이블 슬롯 바뀌어도 유지). 자동 path 만 영향, 명시적 추출은 그대로. |
 | **Time Machine 자동 보호** | TM 백업 디스크 자동 식별 (`Backups.backupdb` / `.com.apple.timemachine.donotpresent` 검사) → 첫 등장 시 자동 추출에서 제외 + 1회 알림. 메뉴에 시계 아이콘 + Time Machine badge(배지) 표기 (macOS 14+, 13은 괄호) |
@@ -229,7 +229,7 @@ diskOUT/
 ├── PremiumAccessPolicy.swift    # fail-closed entitlement 검증 정책
 ├── StatusCharacterAnimator.swift # 0~12 메뉴바 character animation
 ├── StatusItemPresentation.swift # 무료/Premium 표시와 Preview build 경계
-├── Localizable.xcstrings        # ko + en + ja + zh-Hans 번역 (Xcode String Catalog, 237 키)
+├── Localizable.xcstrings        # ko + en + ja + zh-Hans 번역 (Xcode String Catalog, 248 키)
 ├── main.swift                   # 명시적 entry point (NSApp.run)
 ├── Info.plist                   # bundle metadata (xcodegen 자동 생성)
 ├── DiskOUT.entitlements         # 빈 plist. project.yml 의 entitlements 명시 함정 방지용
@@ -265,7 +265,7 @@ printf 'Built app: %s\n' "$BUILD_WORK_DIR/DerivedData/Build/Products/Release/Dis
 
 환경설정 → 캐릭터의 드롭다운에서 컬렉션을 고르면 앞 10종이 5열×2행으로 나타나 잠들기·기상·활동·고활동을 자동으로 보여줍니다. 무료·보유 항목은 즉시 적용하고, 미구매 시즌 팩은 현재 적용 항목을 유지하며 미리 볼 수 있습니다. 기본 캐릭터 13종은 무료이며 디스크 사용에 따라 자동으로 움직입니다. 유료 시즌 팩 적용은 서명된 권한을 확인하고, 실제 상품 ID가 없는 빌드에는 준비 중으로 표시합니다.
 
-**안전 설치 (롤백 가능)**
+### 로컬 빌드 설치와 복구
 
 새 빌드 검증이 안 끝났을 때 권장. 기존 .app 을 먼저 백업 후 교체.
 
@@ -328,7 +328,7 @@ printf 'Failed build preserved at: %s\n' "$FAILED_APP"
 |---|---|
 | 단축키 preset 추가 | `AppDelegate.swift` 의 `SettingsHotkeyPreset` |
 | 자동추출 기본값 | `SleepEject.enabled` 의 default 값 |
-| 재마운트 backoff 간격 | `tryRemount(bsd:delays:operationID:)` 호출 시 `delays: [0, 1, 3, 7]` 수정 |
+| 재마운트 backoff 간격 | [AppDelegate.swift](AppDelegate.swift)의 `tryRemount(target:delays:operationID:shouldContinue:)` 호출부 |
 | 메뉴 텍스트 | `populateMenu(_:snapshot:isRefreshing:)` 의 문자열 |
 
 키 코드는 Carbon `Events.h` 의 `kVK_ANSI_*` 상수 참조.

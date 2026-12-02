@@ -8,9 +8,13 @@ struct CharacterLaunchCampaign: Equatable {
 
     static let halloween2026 = CharacterLaunchCampaign(
         id: "halloween_v1.launch.2026", collection: .halloween, previewCounts: [0, 2, 9])
-    static let current = halloween2026
+    static let christmas2026 = CharacterLaunchCampaign(
+        id: "christmas_2026_v1.launch", collection: .christmas, previewCounts: [0, 1, 2])
+    static func current(purchasable: Set<CharacterPack>) -> CharacterLaunchCampaign? {
+        [christmas2026, halloween2026].first { purchasable.contains($0.pack) }
+    }
     static func campaign(for pack: CharacterPack) -> CharacterLaunchCampaign? {
-        [halloween2026].first { $0.pack == pack }
+        [halloween2026, christmas2026].first { $0.pack == pack }
     }
     var pack: CharacterPack { collection.paidPack! }
     var releaseTitle: String { String(localized: "\(collection.title): 10 New Characters!") }
@@ -104,8 +108,10 @@ final class CharacterPromotionStore {
         if let trial = state.trial, trial.packID == pack.rawValue, trial.isActive(at: now) {
             return .active(until: trial.expiresAt)
         }
+        if let active = activePack(at: now), active != pack { return .unavailable }
         if state.usedTrials.contains(pack.rawValue) { return .ended }
-        return CharacterLaunchCampaign.campaign(for: pack) != nil && purchasable.contains(pack) ? .available : .unavailable
+        let offersTrial = pack == .christmas || purchasable.contains(pack)
+        return CharacterLaunchCampaign.campaign(for: pack) != nil && offersTrial ? .available : .unavailable
     }
 
     @discardableResult

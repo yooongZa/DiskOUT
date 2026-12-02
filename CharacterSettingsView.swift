@@ -87,7 +87,6 @@ final class CharacterSettingsView: NSStackView {
         }
         for preview in previews {
             preview.imageScaling = .scaleNone
-            preview.contentTintColor = .labelColor
             preview.heightAnchor.constraint(equalToConstant: UI.characterPreviewSize + UI.cardPadding).isActive = true
         }
         addArrangedSubview(gallery)
@@ -136,7 +135,10 @@ final class CharacterSettingsView: NSStackView {
 
         animator.onFramesChanged = { [weak self] images in
             guard let self else { return }
-            for (preview, image) in zip(self.previews, images) { preview.image = image }
+            for (preview, image) in zip(self.previews, images) {
+                preview.contentTintColor = image?.isTemplate == true ? .labelColor : nil
+                preview.image = image
+            }
         }
         refresh()
     }
@@ -208,7 +210,7 @@ final class CharacterSettingsView: NSStackView {
             purchaseButton.toolTip = String(localized: "One-Time Purchase")
             purchaseButton.isEnabled = purchasable(pack) && !busy()
         } else { offer.isHidden = true }
-        let trialPack = activeTrialPack ?? (numbers ? nil : draft.collection.paidPack)
+        let trialPack = numbers ? activeTrialPack : (draft.collection.paidPack ?? activeTrialPack)
         if let pack = trialPack, !packs.contains(pack) {
             switch trialStatus(pack) {
             case .unavailable: break
@@ -235,8 +237,7 @@ final class CharacterSettingsView: NSStackView {
         }
         for (index, preview) in previews.enumerated() {
             // Counts remain available to VoiceOver without cluttering the visual gallery.
-            preview.setAccessibilityLabel(draft.collection == .basic
-                ? String(localized: "Drive Count: \(index)") : HalloweenCharacter.allCases[index].previewTitle)
+            preview.setAccessibilityLabel(draft.collection.accessibilityTitle(for: index))
         }
         animator.configure(collection: draft.collection)
         updatePlayback()
@@ -270,7 +271,7 @@ final class CharacterSettingsView: NSStackView {
     }
 
     @objc private func trialClicked() {
-        guard let pack = activeTrialPack ?? draft.collection.paidPack else { return }
+        guard let pack = (draft.display == .numbers ? nil : draft.collection.paidPack) ?? activeTrialPack else { return }
         switch trialStatus(pack) {
         case .available where !busy(): startTrial(pack)
         case .active: endTrial()

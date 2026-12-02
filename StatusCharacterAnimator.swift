@@ -4,6 +4,7 @@ final class StatusCharacterFrameStore {
     static let maximumCharacterCount = 12
     static let frameCount = 6
 
+    let christmasArtwork: ChristmasArtworkStore
     let halloweenArtwork: HalloweenArtworkStore
     let basicArtwork: BasicArtworkStore
 
@@ -12,6 +13,7 @@ final class StatusCharacterFrameStore {
     }
 
     init(bundle: Bundle = .main) {
+        christmasArtwork = bundle == .main ? .shared : ChristmasArtworkStore(bundle: bundle)
         halloweenArtwork = HalloweenArtworkStore(bundle: bundle)
         basicArtwork = BasicArtworkStore(bundle: bundle)
         for count in 0...Self.maximumCharacterCount {
@@ -97,6 +99,7 @@ final class StatusCharacterAnimator {
         if case .halloween(let character, let animated) = visual {
             guard animated, frameStore.halloweenArtwork.hasArtwork(for: character) else { return false }
         }
+        if case .christmas(let character) = visual, !frameStore.christmasArtwork.hasArtwork(for: character) { return false }
         return motionState != .unknown
     }
 
@@ -106,6 +109,7 @@ final class StatusCharacterAnimator {
         switch visual {
         case .basic(_, let reactive): effective = reactive ? state : .active
         case .halloween(_, let animated): effective = animated ? state : .unknown
+        case .christmas: effective = state
         case .numbers: effective = .unknown
         }
         guard self.visual != visual || motionState != effective || !isActive else { return }
@@ -144,7 +148,8 @@ final class StatusCharacterAnimator {
             base = frameStore.image(for: count, frame: state == .rest || state == .unknown ? 0 : pose.frame)
         } else { base = nil }
         let image = CharacterArtwork.image(visual: visual, state: state, frame: pose.frame, basicImage: base, pose: pose,
-            halloweenStore: frameStore.halloweenArtwork, renderSize: renderSize, basicStore: frameStore.basicArtwork)
+            halloweenStore: frameStore.halloweenArtwork, renderSize: renderSize, basicStore: frameStore.basicArtwork,
+            christmasStore: frameStore.christmasArtwork)
         if let image {
             if framesCache.count >= 384 { framesCache.removeAll(keepingCapacity: true) }
             framesCache[key] = image
@@ -233,6 +238,7 @@ final class StatusCharacterAnimator {
 /// Ten settings previews share one clock and bounded bitmap cache. No disk activity is simulated outside this gallery.
 final class CharacterGalleryAnimator {
     private let basicArtwork: BasicArtworkStore
+    private let christmasArtwork: ChristmasArtworkStore
     private let halloweenArtwork: HalloweenArtworkStore
     private let renderSize: CGFloat
     private let now: () -> TimeInterval
@@ -252,6 +258,7 @@ final class CharacterGalleryAnimator {
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) {
         basicArtwork = BasicArtworkStore(bundle: bundle)
+        christmasArtwork = bundle == .main ? .shared : ChristmasArtworkStore(bundle: bundle)
         halloweenArtwork = HalloweenArtworkStore(bundle: bundle)
         self.renderSize = renderSize; self.now = now; self.reduceMotion = reduceMotion
         let center = NSWorkspace.shared.notificationCenter
@@ -303,15 +310,14 @@ final class CharacterGalleryAnimator {
         let elapsed = max(0, now() - startedAt)
         let state: CharacterMotionState = isRunning ? CharacterPreviewTimeline.state(at: elapsed) : .unknown
         let images = (0..<CharacterPreviewTimeline.characterCount).map { index -> NSImage? in
-            let visual: CharacterVisual = collection == .basic ? .basic(count: index, reactive: true)
-                : .halloween(HalloweenCharacter.allCases[index], animated: true)
+            let visual = collection.visual(for: index)
             let pose = isRunning ? CharacterPreviewTimeline.pose(at: elapsed, frameCount: CharacterArtwork.frameCount(for: visual))
                 : CharacterRenderPose.still(state: .unknown)
             let key = "\(index)-\(state.rawValue)-\(pose)"
             if let cached = cache[key] { return cached }
             let image = CharacterArtwork.image(visual: visual, state: state, frame: pose.frame, pose: pose,
                 halloweenStore: halloweenArtwork, renderSize: renderSize, basicStore: basicArtwork,
-                preserveMenuBarLayout: true)
+                christmasStore: christmasArtwork, preserveMenuBarLayout: true)
             if let image {
                 if cache.count >= 384 { cache.removeAll(keepingCapacity: true) }
                 cache[key] = image

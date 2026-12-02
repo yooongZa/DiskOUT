@@ -451,6 +451,8 @@ enum SleepUnmountBatchPresentationPolicy {
             by: \.name
         ).mapValues(\.count)
 
+        // Reserve literal volume names first, including names that look like our suffixes.
+        var used = Set(nameCounts.keys)
         return Dictionary(uniqueKeysWithValues: requests.map { request in
             let labels = request.targets.map { target in
                 guard nameCounts[target.name, default: 0] > 1 else {
@@ -463,7 +465,16 @@ enum SleepUnmountBatchPresentationPolicy {
                 case let .unresolvedVolumePath(path):
                     discriminator = URL(fileURLWithPath: path).lastPathComponent
                 }
-                return "\(target.name) (\(discriminator))"
+                let base = "\(target.name) (\(discriminator))"
+                if used.insert(base).inserted { return base }
+                let pathLabel = "\(base) — \(target.volumePath)"
+                var label = pathLabel
+                var suffix = 2
+                while !used.insert(label).inserted {
+                    label = "\(pathLabel) (\(suffix))"
+                    suffix += 1
+                }
+                return label
             }
             return (request.key, labels)
         })

@@ -48,6 +48,8 @@
 	<true/>
 	<key>DiskOUTEntitlementPublicKey</key>
 	<string>ptsyyuHUpc6JBSSw3E/EQ6HEh5aF+u86HnwcFmdjnik=</string>
+	<key>DiskOUTChristmasPriceID</key>
+	<string>$(DISKOUT_CHRISTMAS_PRICE_ID)</string>
 	<key>DiskOUTHalloweenPriceID</key>
 	<string>pri_01m2hfq5a2gj2c7xt62p5eq0r1</string>
 	<key>DiskOUTPaddleOneTimePriceID</key>

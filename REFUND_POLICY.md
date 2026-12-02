@@ -2,7 +2,7 @@
 
 Effective: September 26, 2026
 
-DiskOUT Premium is sold as a **USD 3.90 Halloween character pack as a one-time digital purchase** through Paddle, which acts as the Merchant of Record.
+DiskOUT Premium is sold as a **USD 3.90 seasonal character pack as a one-time digital purchase** through Paddle, which acts as the Merchant of Record.
 
 ## Requesting a refund
 

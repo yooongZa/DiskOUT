@@ -151,6 +151,22 @@ enum SleepLidAttributionPolicy {
     }
 }
 
+/// The disk workflow treats a usable external desktop as awake even with the physical lid closed.
+enum LidDiskMode {
+    case open, externalDesktop, closedForSleep
+
+    func updating(closed: Bool, causesSleep: Bool?, external: (online: Bool, active: Bool)?) -> Self {
+        guard closed else { return .open }
+        guard let external else {
+            return self == .externalDesktop ? .externalDesktop : .closedForSleep
+        }
+        if external.active || (external.online && (self == .externalDesktop || causesSleep == false)) {
+            return .externalDesktop
+        }
+        return .closedForSleep
+    }
+}
+
 struct SleepRemountTarget: Hashable, Sendable, Comparable {
     let wholeDiskBSD: String
     let physicalGeneration: UInt64
@@ -164,6 +180,62 @@ struct SleepRemountTarget: Hashable, Sendable, Comparable {
             return lhs.physicalGeneration < rhs.physicalGeneration
         }
         return lhs.mediaRegistryEntryID < rhs.mediaRegistryEntryID
+    }
+}
+
+/// A mount observed while a particular physical lid-close episode was active. The immutable
+/// identities also scope the fresh protection snapshot and every later DA submission.
+struct LidReconnectBatch: Equatable, Sendable {
+    let lidGeneration: UInt64
+    let targets: Set<SleepRemountTarget>
+
+    func isCurrent(closedLidGeneration: UInt64?, enabled: Bool) -> Bool {
+        enabled && closedLidGeneration == lidGeneration && !targets.isEmpty
+    }
+}
+
+/// Main-queue owned. Remember each volume's physical connection even while the lid is open so
+/// manual/automatic remounts do not start an eject loop. A late first mount of another partition
+/// still schedules a fresh pass, including when it arrives during an older unmount request.
+struct LidReconnectCoordinator {
+    private var connections: [String: (target: SleepRemountTarget, lidGeneration: UInt64?)] = [:]
+    private var observedVolumes: [String: SleepRemountTarget] = [:]
+    private var pending: [SleepRemountTarget: UInt64] = [:]
+
+    var hasPending: Bool { !pending.isEmpty }
+
+    mutating func observeConnection(_ target: SleepRemountTarget,
+                                     closedLidGeneration: UInt64?, enabled: Bool) {
+        guard connections[target.wholeDiskBSD]?.target != target else { return }
+        connections[target.wholeDiskBSD] = (target, enabled ? closedLidGeneration : nil)
+        // A replacement connection must not inherit queued work for the old diskN.
+        pending = pending.filter { $0.key.wholeDiskBSD != target.wholeDiskBSD }
+    }
+
+    @discardableResult
+    mutating func observeMountedVolume(_ volumeBSD: String,
+                                       target: SleepRemountTarget,
+                                       closedLidGeneration: UInt64?,
+                                       enabled: Bool) -> Bool {
+        observeConnection(target, closedLidGeneration: closedLidGeneration, enabled: enabled)
+        guard observedVolumes[volumeBSD] != target else { return false }
+        observedVolumes[volumeBSD] = target
+        guard enabled, let generation = closedLidGeneration,
+              connections[target.wholeDiskBSD]?.lidGeneration == generation else { return false }
+        pending[target] = generation
+        return true
+    }
+
+    mutating func takeBatch(closedLidGeneration: UInt64?, enabled: Bool) -> LidReconnectBatch? {
+        defer { pending.removeAll() }
+        guard enabled, let generation = closedLidGeneration else { return nil }
+        let targets = Set(pending.filter { $0.value == generation }.keys)
+        guard !targets.isEmpty else { return nil }
+        return LidReconnectBatch(lidGeneration: generation, targets: targets)
+    }
+
+    mutating func cancelPending() {
+        pending.removeAll()
     }
 }
 
@@ -253,11 +325,15 @@ struct SleepEpisodeCoordinator: Sendable {
         let token: RemountToken
     }
 
-    struct RemountWork: Equatable, Sendable {
-        let token: RemountToken
-        let disks: Set<SleepRemountTarget>
+    struct RemountOrigin: Equatable, Sendable {
         let operationID: String
         let reason: String
+    }
+
+    struct RemountWork: Equatable, Sendable {
+        let token: RemountToken
+        let origins: [SleepRemountTarget: RemountOrigin]
+        var disks: Set<SleepRemountTarget> { Set(origins.keys) }
     }
 
     enum LidCloseTransition: Equatable, Sendable {
@@ -276,13 +352,16 @@ struct SleepEpisodeCoordinator: Sendable {
         }
     }
 
+    /// The lid gate for disk operations. An active external desktop leaves this gate open.
     private(set) var isLidClosed = false
     private(set) var lidGeneration: UInt64 = 0
-    private(set) var pendingTargets = Set<SleepRemountTarget>()
+    private var pending: [SleepRemountTarget: RemountOrigin] = [:]
+    var pendingTargets: Set<SleepRemountTarget> { Set(pending.keys) }
     /// User-commanded ejects are intentionally separate from the active automatic episode.
     /// They become eligible only at the next real wake/open boundary, so a manual eject cannot
     /// cancel an already scheduled automatic remount or remount itself immediately.
-    private(set) var nextWakeTargets = Set<SleepRemountTarget>()
+    private var nextWake: [SleepRemountTarget: RemountOrigin] = [:]
+    var nextWakeTargets: Set<SleepRemountTarget> { Set(nextWake.keys) }
     private(set) var operationID: String?
     private(set) var operationReason: String?
     /// A lid/display automatic eject episode owns the shared Music/Photos relaunch ledger until
@@ -298,15 +377,12 @@ struct SleepEpisodeCoordinator: Sendable {
     private var nextRemountNonce: UInt64 = 0
     private var scheduledRemount: RemountToken?
     private var activeRemount: RemountToken?
-    private var nextWakeOperationID: String?
-    private var nextWakeOperationReason: String?
-    /// lid close/new eject가 이미 실행 중인 worker를 무효화한 경우, 그 worker의 최종 canceled
-    /// 결과는 한 번만 받아 pending target으로 되돌린다. 임의의 stale token은 state를 못 바꾼다.
-    private var invalidatedActiveRemounts = Set<RemountToken>()
+    // Invalidated workers retain their claimed identities until their single completion arrives.
+    private var claimed: [RemountToken: RemountWork] = [:]
 
     /// Read by the caller under its existing coordinator lock; no remount state is changed.
     var hasRemountWork: Bool {
-        scheduledRemount != nil || activeRemount != nil || !invalidatedActiveRemounts.isEmpty
+        scheduledRemount != nil || !claimed.isEmpty
     }
 
     mutating func setInitialLidState(closed: Bool) {
@@ -325,11 +401,19 @@ struct SleepEpisodeCoordinator: Sendable {
         if lidGeneration == 0 { lidGeneration = 1 }
         remountRequested = false
         scheduledRemount = nil
-        if let activeRemount {
-            invalidatedActiveRemounts.insert(activeRemount)
-        }
         activeRemount = nil
         return .newEpisode(lidGeneration)
+    }
+
+    /// Mount approval and lid transitions use the owner's same lock. A denied mount needs
+    /// the same exact-connection wake handling as a successful automatic unmount.
+    mutating func deferReconnectMount(_ target: SleepRemountTarget, connectedDuring episode: UInt64?,
+                                      enabled: Bool) -> Bool {
+        guard enabled, isLidClosed, episode == lidGeneration else { return false }
+        if pending[target] == nil {
+            pending[target] = RemountOrigin(operationID: "lid-\(lidGeneration)", reason: "deferredReconnect")
+        }
+        return true
     }
 
     mutating func lidDidOpen() -> RemountSchedule? {
@@ -344,9 +428,6 @@ struct SleepEpisodeCoordinator: Sendable {
         systemSleepAwaitingWake = true
         remountRequested = false
         scheduledRemount = nil
-        if let activeRemount {
-            invalidatedActiveRemounts.insert(activeRemount)
-        }
         activeRemount = nil
     }
 
@@ -368,10 +449,9 @@ struct SleepEpisodeCoordinator: Sendable {
     var hasAutomaticLibraryAppRelaunchOwner: Bool {
         lidEjectEpisodeActive
             || displayEjectEpisodeActive
-            || !pendingTargets.isEmpty
+            || !pending.isEmpty
             || scheduledRemount != nil
-            || activeRemount != nil
-            || !invalidatedActiveRemounts.isEmpty
+            || !claimed.isEmpty
     }
 
     /// 새 automatic eject가 시작되면 이전 wake 요청/timer를 무효화한다. 이미 clean-unmounted인
@@ -381,9 +461,6 @@ struct SleepEpisodeCoordinator: Sendable {
         operationReason = reason
         remountRequested = false
         scheduledRemount = nil
-        if let activeRemount {
-            invalidatedActiveRemounts.insert(activeRemount)
-        }
         activeRemount = nil
     }
 
@@ -392,7 +469,8 @@ struct SleepEpisodeCoordinator: Sendable {
     mutating func recordCleanUnmountTargets(_ disks: Set<SleepRemountTarget>,
                                             operationID: String,
                                             reason: String) -> RemountSchedule? {
-        pendingTargets.formUnion(disks)
+        let origin = RemountOrigin(operationID: operationID, reason: reason)
+        for disk in disks { pending[disk] = origin }
         self.operationID = operationID
         operationReason = reason
         // wake/open을 이미 소비한 active remount 도중 다른 disk의 clean callback이 늦게 오면,
@@ -410,10 +488,8 @@ struct SleepEpisodeCoordinator: Sendable {
         operationID: String,
         reason: String
     ) {
-        guard !disks.isEmpty else { return }
-        nextWakeTargets.formUnion(disks)
-        nextWakeOperationID = operationID
-        nextWakeOperationReason = reason
+        let origin = RemountOrigin(operationID: operationID, reason: reason)
+        for disk in disks { nextWake[disk] = origin }
     }
 
     /// Ordered full-system wake or screen-only wake. A screen notification inside an active system
@@ -443,18 +519,16 @@ struct SleepEpisodeCoordinator: Sendable {
               !isLidClosed,
               !systemSleepAwaitingWake,
               remountRequested,
-              !pendingTargets.isEmpty else { return nil }
+              !pending.isEmpty else { return nil }
 
         scheduledRemount = nil
         activeRemount = token
         // open/wake eligibility는 이 한 batch가 끝나도 유지한다. 여러 DA callback이 수십 초
         // 간격으로 도착할 수 있어, 마지막 worker 종료 뒤 온 clean target도 즉시 예약해야 한다.
-        let disks = pendingTargets
-        pendingTargets.removeAll()
-        return RemountWork(token: token,
-                           disks: disks,
-                           operationID: operationID ?? "-",
-                           reason: operationReason ?? "-")
+        let work = RemountWork(token: token, origins: pending)
+        pending.removeAll()
+        claimed[token] = work
+        return work
     }
 
     func isRemountAllowed(_ token: RemountToken) -> Bool {
@@ -464,37 +538,29 @@ struct SleepEpisodeCoordinator: Sendable {
     /// lid가 다시 닫혀 중단한 disk만 requeue한다. 성공/사용자 분리/mount 실패는 기존처럼 종료한다.
     mutating func finishRemount(_ token: RemountToken,
                                 canceledDisks: Set<SleepRemountTarget>) -> RemountSchedule? {
-        let accepted: Bool
-        if activeRemount == token {
-            activeRemount = nil
-            accepted = true
-        } else {
-            accepted = invalidatedActiveRemounts.remove(token) != nil
+        guard let work = claimed.removeValue(forKey: token) else { return nil }
+        if activeRemount == token { activeRemount = nil }
+        for target in canceledDisks where pending[target] == nil {
+            pending[target] = work.origins[target]
         }
-        guard accepted else { return nil }
-        pendingTargets.formUnion(canceledDisks)
         return makeScheduleIfNeeded()
     }
 
     private mutating func activateNextWakeTargets() {
-        guard !nextWakeTargets.isEmpty else { return }
-        pendingTargets.formUnion(nextWakeTargets)
-        nextWakeTargets.removeAll()
-        if let nextWakeOperationID {
-            operationID = nextWakeOperationID
-        }
-        if let nextWakeOperationReason {
-            operationReason = nextWakeOperationReason
-        }
-        self.nextWakeOperationID = nil
-        nextWakeOperationReason = nil
+        guard !nextWake.isEmpty else { return }
+        pending.merge(nextWake) { existing, _ in existing }
+        nextWake.removeAll()
+        let first = pending.values.first
+        let common = pending.values.allSatisfy { $0 == first } ? first : nil
+        operationID = common?.operationID
+        operationReason = common?.reason
     }
 
     private mutating func makeScheduleIfNeeded() -> RemountSchedule? {
         guard remountRequested,
               !isLidClosed,
               !systemSleepAwaitingWake,
-              !pendingTargets.isEmpty,
+              !pending.isEmpty,
               scheduledRemount == nil,
               activeRemount == nil else { return nil }
         nextRemountNonce &+= 1

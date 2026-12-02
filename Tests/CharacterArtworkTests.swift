@@ -1,6 +1,75 @@
 import AppKit
 
 @main enum CharacterArtworkTests {
+    // The menu and settings have independent animation clocks and bitmap caches.
+    // Check the returned images at both scales, including the switch back from another pack.
+    private static func verifyChristmasFrames(bundle: Bundle, store: StatusCharacterFrameStore) {
+        guard let collection = CharacterCollection(rawValue: "christmas") else {
+            precondition(bundle.url(forResource: "ChristmasCharacters", withExtension: "png") == nil,
+                         "Bundled Christmas artwork must have a selectable collection")
+            print("Snowman artwork test skipped: this build has no Christmas collection")
+            return
+        }
+        guard let pack = collection.paidPack else { fatalError("Missing Christmas pack") }
+        let snowmanCount = 8
+        let selection = CharacterSelection(display: .characters, collection: collection)
+        let visual = CharacterPresentationPolicy.visual(selection: selection, owned: [pack], count: snowmanCount)
+        var time: TimeInterval = 0
+        var reduceMotion = false
+        let menu = StatusCharacterAnimator(frameStore: store, now: { time }, reduceMotion: { reduceMotion })
+        let gallery = CharacterGalleryAnimator(bundle: bundle, now: { time }, reduceMotion: { reduceMotion })
+        defer { menu.invalidate(); gallery.setActive(false) }
+        var previews: [NSImage?] = []
+        gallery.onFramesChanged = { previews = $0 }
+        gallery.setActive(true)
+        for reduced in [false, true] {
+            reduceMotion = reduced
+            gallery.configure(collection: .basic)
+            gallery.configure(collection: collection)
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                                       object: nil)
+            let start = time
+            for (state, offset) in [(CharacterMotionState.rest, 0.0), (.active, 4), (.busy, 8)] {
+                time = start + offset
+                menu.configure(visual: visual, state: state)
+                let movingFrames = (0..<6).map { (Double($0) + 0.5) * state.frameDuration }
+                let samples = state == .rest ? [0, 0.4, 0.85, 1.5, 2.7, 3.8] : movingFrames
+                for elapsed in samples {
+                    time = start + offset + elapsed
+                    gallery.configure(collection: collection)
+                    let label = "\(state) elapsed=\(elapsed) reduced=\(reduced)"
+                    precondition(previews.count == 10, "Missing Christmas previews \(label)")
+                    for (surface, image) in [("menu", menu.currentImage()), ("settings", previews[snowmanCount])] {
+                        guard let image else { fatalError("Missing snowman \(surface) \(label)") }
+                        verifySnowmanPixels(image, still: reduced, label: "\(surface) \(label)")
+                    }
+                }
+            }
+        }
+    }
+
+    private static func verifySnowmanPixels(_ image: NSImage, still: Bool, label: String) {
+        precondition(!image.isTemplate, "Snowman lost its fixed colors \(label)")
+        let bitmaps = image.representations.compactMap { $0 as? NSBitmapImageRep }
+        let widths = [1.0, 2.0].map { Int(ceil(image.size.width * $0)) }
+        precondition(bitmaps.map(\.pixelsWide).sorted() == widths, "Missing display scale \(label)")
+        for bitmap in bitmaps {
+            var light = 0, dark = 0
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide {
+                    guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+                          pixel.alphaComponent > 0.8 else { continue }
+                    if min(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) > 0.85 { light += 1 }
+                    if max(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) < 0.2 { dark += 1 }
+                }
+            }
+            // Rotation antialiases the thin outline. Check that dark ink survives
+            // every moving pose and retain the stronger count for the still image.
+            precondition(light > 5 && dark >= (still ? 6 : 1),
+                         "Snowman pixels at \(bitmap.pixelsWide)px \(label): white=\(light) dark=\(dark)")
+        }
+    }
+
     static func main() throws {
         _ = NSApplication.shared
         guard CommandLine.arguments.count >= 2, let bundle = Bundle(path: CommandLine.arguments[1]) else { fatalError("Pass built app path") }
@@ -42,14 +111,14 @@ import AppKit
         missingAnimator.onFrameChanged = { missingTicks += 1 }
         let missingVisuals: [CharacterVisual] = (0...12).flatMap { count in
             [CharacterVisual.basic(count: count, reactive: false), .basic(count: count, reactive: true)]
-        } + HalloweenCharacter.allCases.map { .halloween($0, animated: true) }
+        } + HalloweenCharacter.allCases.map { .halloween($0, animated: true) } + [.christmas(.santa)]
         for visual in missingVisuals {
             missingAnimator.configure(visual: visual, state: .active)
             precondition(missingAnimator.currentImage() == nil, "Missing artwork uses the existing numeric fallback")
         }
         // Exercise both branches long enough for an incorrectly started timer to fire.
         for visual in [CharacterVisual.basic(count: 2, reactive: false), .basic(count: 2, reactive: true),
-                       .halloween(.fox, animated: true)] {
+                       .halloween(.fox, animated: true), .christmas(.santa)] {
             missingAnimator.configure(visual: visual, state: .active)
             missingTicks = 0
             RunLoop.main.run(until: Date().addingTimeInterval(0.24))
@@ -59,7 +128,8 @@ import AppKit
         let states: [CharacterMotionState] = [.rest, .active, .busy]
         let visuals: [CharacterVisual] = (0...12).map { .basic(count: $0, reactive: true) }
             + HalloweenCharacter.allCases.map { .halloween($0, animated: true) }
-        for visual in visuals {
+        let christmasVisuals = ChristmasCharacter.allCases.map(CharacterVisual.christmas)
+        for visual in visuals + christmasVisuals {
             var row: [NSImage] = []
             for state in states {
                 var poses = Set<Data>()
@@ -68,8 +138,9 @@ import AppKit
                     if case .basic(let count, _) = visual { basic = store.image(for: count, frame: state == .rest ? 0 : frame) }
                     else { basic = nil }
                     guard let icon = CharacterArtwork.image(visual: visual, state: state, frame: frame,
-                        basicImage: basic, halloweenStore: store.halloweenArtwork, basicStore: store.basicArtwork) else { fatalError("Missing image") }
-                    precondition(icon.representations.count == 2 && icon.isTemplate)
+                        basicImage: basic, halloweenStore: store.halloweenArtwork, basicStore: store.basicArtwork,
+                        christmasStore: store.christmasArtwork) else { fatalError("Missing image") }
+                    precondition(icon.representations.count == 2 && icon.isTemplate == (visual != .christmas(.snowman)))
                     for representation in icon.representations {
                         let bitmap = representation as! NSBitmapImageRep
                         var ink = 0
@@ -91,6 +162,7 @@ import AppKit
             }
             images.append(row)
         }
+        verifyChristmasFrames(bundle: bundle, store: store)
         // Remove offsets, amplitude and cyclic phase before comparing movement.
         // The same six keys played faster or farther must not count as a new gait.
         func normalizedCycleDistance(_ active:[[Double]],_ busy:[[Double]]) -> Double {
@@ -422,6 +494,15 @@ import AppKit
         let stopped = pixels(); time = 3.7
         precondition(pixels() == stopped, "Reduce Motion freezes every effect")
         reduced = false
+        animator.configure(visual: .christmas(.santa), state: .rest)
+        let awakeHat = pixels()
+        time += 1
+        precondition(pixels() != awakeHat, "The Santa hat settles during rest")
+        reduced = true
+        let stillSanta = pixels()
+        time += 1
+        precondition(pixels() == stillSanta, "Christmas respects reduced motion")
+        reduced = false
         animator.configure(visual: .halloween(.fox, animated: false), state: .rest)
         let manualOff = pixels(); time = 5
         precondition(pixels() == manualOff, "manual off freezes Halloween including Z")
@@ -453,7 +534,7 @@ import AppKit
             precondition(ticks > 0, "wake resumes the single animation timer")
         }
         if CommandLine.arguments.count > 2 {
-            let width = 1050, height = 850
+            let width = 1050, height = 68 + images.count * 34
             let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -462,7 +543,13 @@ import AppKit
             let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.black]
             for (index, row) in images.enumerated() {
                 let y = CGFloat(height - 55 - index * 34)
-                let title = index < 13 ? "Basic \(index)" : HalloweenCharacter.allCases[index - 13].rawValue
+                let title: String
+                switch (visuals + christmasVisuals)[index] {
+                case .basic(let count, _): title = "Basic \(count)"
+                case .halloween(let character, _): title = character.rawValue
+                case .christmas(let character): title = character.title
+                case .numbers: title = "Numbers"
+                }
                 (title as NSString).draw(at: NSPoint(x: 10, y: y + 4), withAttributes: attributes)
                 for (col, icon) in row.enumerated() {
                     let x = CGFloat(140 + col * 48)
@@ -479,6 +566,6 @@ import AppKit
             NSGraphicsContext.restoreGraphicsState()
             try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
         }
-        print("CharacterArtworkTests: PASS (8 individual v2 assets; 23 characters, bicycle 8-pose cycles, 1x/2x; distinct pose cycles, face details and squid attachment; edges through rest-to-active/busy; fixed bicycle body; live transitions and stop/resume)")
+        print("CharacterArtworkTests: PASS (8 individual v2 assets; 33 characters, bicycle 8-pose cycles, 1x/2x; distinct pose cycles, face details and squid attachment; edges through rest-to-active/busy; fixed bicycle body; live transitions and stop/resume)")
     }
 }

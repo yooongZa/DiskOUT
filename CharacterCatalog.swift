@@ -1,17 +1,57 @@
 import Foundation
 
 enum CharacterCollection: String, CaseIterable {
-    case basic, halloween
+    case basic, halloween, christmas
 
     // The display name can change with a seasonal edition; persisted IDs and ownership stay stable.
     var title: String {
         switch self {
         case .basic: return String(localized: "Basic Characters")
         case .halloween: return String(localized: "2026 Halloween")
+        case .christmas: return CharacterPack.christmas.title
         }
     }
     var paidPack: CharacterPack? {
-        switch self { case .basic: return nil; case .halloween: return .halloween }
+        switch self {
+        case .basic: return nil
+        case .halloween: return .halloween
+        case .christmas: return .christmas
+        }
+    }
+
+    func visual(for count: Int) -> CharacterVisual {
+        switch self {
+        case .basic: return (0...12).contains(count) ? .basic(count: count, reactive: true) : .numbers
+        case .halloween: return HalloweenCharacter.character(for: count).map { .halloween($0, animated: true) } ?? .numbers
+        case .christmas: return ChristmasCharacter(rawValue: count).map(CharacterVisual.christmas) ?? .numbers
+        }
+    }
+
+    func accessibilityTitle(for count: Int) -> String {
+        switch visual(for: count) {
+        case .halloween(let character, _): return character.previewTitle
+        case .christmas(let character): return "\(count) · \(character.title)"
+        default: return String(localized: "Drive Count: \(count)")
+        }
+    }
+}
+
+enum ChristmasCharacter: Int, CaseIterable {
+    case wreath, santa, bells, tree, reindeer, cookie, snowflake, cane, snowman, scroll
+
+    var title: String {
+        switch self {
+        case .wreath: return String(localized: "Sleepy Wreath")
+        case .santa: return String(localized: "Santa Hat")
+        case .bells: return String(localized: "Twin Bells")
+        case .tree: return String(localized: "Nodding Tree")
+        case .reindeer: return String(localized: "Delivery Reindeer")
+        case .cookie: return String(localized: "Star Cookie")
+        case .snowflake: return String(localized: "Dancing Snowflake")
+        case .cane: return String(localized: "Candy Cane")
+        case .snowman: return String(localized: "Snowman")
+        case .scroll: return String(localized: "Santa’s Gift List")
+        }
     }
 }
 enum CharacterDisplayMode: String { case numbers, characters }
@@ -75,16 +115,15 @@ enum CharacterVisual: Equatable {
     case numbers
     case basic(count: Int, reactive: Bool)
     case halloween(HalloweenCharacter, animated: Bool)
+    case christmas(ChristmasCharacter)
 }
 
 enum CharacterPresentationPolicy {
     static func visual(selection: CharacterSelection, owned: Set<CharacterPack>, count: Int) -> CharacterVisual {
         guard selection.display == .characters else { return .numbers }
-        if selection.collection == .halloween, owned.contains(.halloween) {
-            guard let character = HalloweenCharacter.character(for: count) else { return .numbers }
-            return .halloween(character, animated: true)
+        if let required = selection.collection.paidPack, !owned.contains(required) {
+            return CharacterCollection.basic.visual(for: count)
         }
-        guard (0...12).contains(count) else { return .numbers }
-        return .basic(count: count, reactive: true)
+        return selection.collection.visual(for: count)
     }
 }

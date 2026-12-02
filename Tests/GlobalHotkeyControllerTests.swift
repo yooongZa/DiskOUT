@@ -34,9 +34,21 @@ private enum GlobalHotkeyControllerTests {
         send(UInt32(kEventHotKeyReleased), signature: signature)
         send(UInt32(kEventHotKeyPressed), signature: signature)
         expect(presses == 2, "a subsequent physical press dispatches once")
+        var expectedPresses = presses
+        for mask in 0..<32 {
+            send(UInt32(kEventHotKeyReleased), signature: signature)
+            var held = false
+            for bit in 0..<5 {
+                let down = mask & (1 << bit) != 0
+                send(UInt32(down ? kEventHotKeyPressed : kEventHotKeyReleased), signature: signature)
+                if down && !held { expectedPresses += 1 }
+                held = down
+                expect(presses == expectedPresses, "physical key transition mask=\(mask) bit=\(bit)")
+            }
+        }
         expect(first.register([shortcut]).isEmpty, "changing settings can re-register the combination")
         send(UInt32(kEventHotKeyPressed), signature: signature)
-        expect(presses == 2, "queued events from an old registration are ignored")
+        expect(presses == expectedPresses, "queued events from an old registration are ignored")
         first.invalidate()
         expect(second.register([shortcut]).isEmpty, "unregister releases the combination")
         second.invalidate()

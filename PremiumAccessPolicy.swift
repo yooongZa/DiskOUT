@@ -10,12 +10,14 @@ import Foundation
 enum CharacterPack: String, CaseIterable, Codable {
     case baseMotion = "base_motion_v1" // Retired from sale; kept for signed receipts and restore compatibility.
     case halloween = "halloween_v1"
+    case christmas = "christmas_2026_v1"
 
     var priceUSD: String { self == .baseMotion ? "1.90" : "3.90" }
     var title: String {
         switch self {
         case .baseMotion: return String(localized: "Basic Character Premium Motion Pack")
         case .halloween: return String(localized: "2026 Halloween")
+        case .christmas: return String(localized: "2026 Christmas")
         }
     }
 }
@@ -44,16 +46,22 @@ struct CharacterEntitlementPayload: Codable, Equatable {
 
     func accepts(installID: String, now: Date, previous: CharacterEntitlementPayload? = nil) -> Bool {
         let ids = entitlements.map(\.id)
-        let expected = Set(CharacterPack.allCases.map(\.rawValue))
+        let products: [CharacterPack]
+        switch schemaVersion {
+        case 3: products = [.baseMotion, .halloween]
+        case 4: products = [.baseMotion, .halloween, .christmas]
+        default: return false
+        }
+        let expected = Set(products.map(\.rawValue))
         let duration = expiresAt.timeIntervalSince(issuedAt)
         let maximum = activePacks.isEmpty ? PremiumAccessPolicy.maximumDeniedLeaseDuration
             : PremiumAccessPolicy.maximumPositiveLeaseDuration
-        guard schemaVersion == 3, self.installID == installID, revision >= 0,
+        guard self.installID == installID, revision >= 0,
               ids.count == expected.count, Set(ids) == expected,
               issuedAt.timeIntervalSince(now) <= PremiumAccessPolicy.maximumFutureIssuedAtSkew,
               duration > 0, duration <= maximum, now < expiresAt else { return false }
         if let previous, previous.installID == installID {
-            guard revision >= previous.revision, issuedAt >= previous.issuedAt else { return false }
+            guard schemaVersion >= previous.schemaVersion, revision >= previous.revision, issuedAt >= previous.issuedAt else { return false }
         }
         return true
     }

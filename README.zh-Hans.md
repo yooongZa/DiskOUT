@@ -40,7 +40,7 @@
 
 DiskOUT会先尝试正常卸载。手动推出和`推出并睡眠`在磁盘正在写入时会先征求确认；推出失败时，会显示原因和下一步操作。Time Machine磁盘和你排除的磁盘不会参与自动推出。
 
-磁盘操作、数字显示、13款基础角色均免费。仅季节特别角色包收费：2026万圣节含10款角色，USD 3.90一次性购买，全年可用。在设置 → 角色的下拉菜单中选择，并预览10款角色的动作。
+磁盘操作、数字显示、13款基础角色均免费。“2026 万圣节”和“2026 圣诞节”各含 10 款角色，每包一次性收费 3.90 美元，全年可用。在设置 → 角色的下拉菜单中选择，并预览10款角色的动作。
 
 ---
 
@@ -58,7 +58,7 @@ DiskOUT会先尝试正常卸载。手动推出和`推出并睡眠`在磁盘正�
 
 1. 双击 DMG → 拖到**应用程序**文件夹
 2. 首次启动时 macOS 会询问一次 → 点**打开**
-3. 菜单栏出现数字图标 (没插外置则为 `0`)
+3. 菜单栏会显示默认角色和已挂载的外置驱动器数量。
 
 ### 系统要求
 
@@ -106,7 +106,7 @@ DiskOUT管理的所有推出都先通过Disk Arbitration的`kDADiskUnmountOption
 <details>
 <summary><b>免费吗?</b></summary>
 
-磁盘操作、数字显示、13款基础角色均免费。仅季节特别角色包收费：2026万圣节含10款角色，USD 3.90一次性购买，全年可用。在设置 → 角色的下拉菜单中选择，并预览10款角色的动作。
+磁盘操作、数字显示、13款基础角色均免费。“2026 万圣节”和“2026 圣诞节”各含 10 款角色，每包一次性收费 3.90 美元，全年可用。在设置 → 角色的下拉菜单中选择，并预览10款角色的动作。
 
 </details>
 
@@ -147,7 +147,7 @@ DiskOUT 的自动 (睡眠) 推出会先尝试正常 unmount,通常不会触发�
 
 ## 已知限制
 
-- **合盖模式 (外接显示器 + 电源 + 合盖)**：即使macOS保持唤醒，raw lid-close信号仍会开始自动推出。如果要继续在合盖模式下工作，请关闭合盖自动推出。
+- 在**合盖模式**下使用外接显示器时，合盖后仍可继续使用磁盘。重新连接的 SSD 会正常挂载。Mac 进入睡眠时会按睡眠设置操作。
 - **睡眠来源判定**：macOS公开IOKit通知不会提供准确的请求来源。即使判定为active/unknown，DiskOUT仍执行Whole normal；来源判定只用于决定是否允许Force。
 - **正在使用的驱动器**：手动推出、“推出并睡眠”和合盖可在busy或2秒clean callback超时后尝试一次force unmount，因此正在进行的工作可能会中断。空闲、仅显示器和forced sleep只使用normal Whole。
 - **安全推出完成前断开线缆**：在clean callback前或推出失败后拔线，仍可能触发macOS的未正确推出警告。请确认成功后再断开。
@@ -179,7 +179,7 @@ DiskOUT 的自动 (睡眠) 推出会先尝试正常 unmount,通常不会触发�
 | 全局热键 (挂载) | 默认 <kbd>⌃</kbd><kbd>⌘</kbd><kbd>E</kbd> — 批量挂载未挂载的外置。可在设置中修改 |
 | 右键 = 全部推出 | 右键或 ctrl+左键点击菜单栏图标。在设置 → Eject Behavior 中关闭后,右键会打开菜单 (防止误推出 opt-out) |
 | **挂载未挂载的外置** | 当有候选时菜单自动显示"未挂载的外置"区域。点击 = 挂载,<kbd>⌘</kbd>+点击 = 挂载 + 在访达中打开 |
-| **挂载 / 未挂载状态一致性** | 通过 `diskutil list -plist external` 一个 snapshot(快照) 同时计算 mounted(已挂载) / unmounted(未挂载),减少实际未挂载但还残留在 mounted 区域的 stale state(陈旧状态) |
+| **挂载 / 未挂载状态一致性** | DiskOUT 通过 Disk Arbitration 获取已挂载和未挂载的驱动器列表。应用刚启动、列表尚未就绪时，会使用 `diskutil list -plist external` 查询。 |
 | **磁盘类型图标** | 通过 `diskutil info -plist` 确认 SD card 信号时使用 `sdcard` 图标,其他外置使用 `externaldrive` 系图标 |
 | **系统睡眠时**自动推出 | 在“设置”→“推出行为”中配置。idle sleep、Apple菜单/电源键以及active/unknown判定都会尝试整盘DA normal；来源判定只决定Force policy |
 | **屏幕关闭时也自动推出** (可选) | 在“设置”→“推出行为”中配置，default OFF，适用于 `pmset sleep=0`。只做整盘 DA normal，成功的磁盘在屏幕唤醒后重新挂载 |
@@ -193,7 +193,7 @@ DiskOUT 的自动 (睡眠) 推出会先尝试正常 unmount,通常不会触发�
 | **快捷键冲突自动修正** | 推出 / 挂载 / 推出并睡眠的快捷键保存为相同 preset 时检测冲突 + 自动移到其他 preset + alert |
 | **快捷键与权限提示** | 全局快捷键无需辅助功能权限。菜单会提示注册冲突，并在通知权限被禁用时提供系统设置入口 |
 | **通知精细控制** | 可分别设置全部通知、成功通知和失败通知，默认全部开启。若 macOS 在“系统设置”中关闭了通知，应用会显示状态并可直接打开相应设置 |
-| **多语言 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 237 个 key。遍历完整的系统首选语言列表并选择第一个受支持语言，仅在全部不受支持时回退到英语。可在设置 → 通用 → Language 中选择跟随系统或明确指定语言 |
+| **多语言 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 248 个 key。遍历完整的系统首选语言列表并选择第一个受支持语言，仅在全部不受支持时回退到英语。可在设置 → 通用 → Language 中选择跟随系统或明确指定语言 |
 | **自动更新 (Sparkle 2)** | 24 小时周期后台检查。发现新版本时不弹出对话框,只在**菜单栏图标上显示小 systemRed `●` + 菜单内"更新到 X.Y.Z…"项 (带同色红点前缀)**(gentle reminder)。用户点击后,DiskOUT 会先关闭状态菜单并启动 Sparkle 检查,然后在检查中、更新提示以及无更新/错误模态窗口阶段,以有限次数重新请求前台显示。EdDSA(Ed25519) + Apple 代码签名双重验证。appcast 托管在 GitHub Pages,DMG 托管在 GitHub Releases — 免费运营 |
 | **按盘自动推出排除** | 菜单底部*"自动推出排除的磁盘"* submenu 中按盘切换。基于 Volume UUID (即使线缆插槽改变也保持)。仅影响自动路径,显式推出不受影响。 |
 | **Time Machine 自动保护** | 自动识别 TM 备份盘 (`Backups.backupdb` / `.com.apple.timemachine.donotpresent` 检查) → 首次出现时从自动推出中排除 + 1 次通知。菜单中显示时钟图标 + Time Machine 徽章 (macOS 14+,13 为括号标记) |
@@ -225,7 +225,7 @@ DiskOUT 的自动 (睡眠) 推出会先尝试正常 unmount,通常不会触发�
 diskOUT/
 ├── AppDelegate.swift            # 主逻辑 (diskutil 执行、菜单缓存、sleep/wake 处理)
 ├── LanguageRuntime.swift        # 语言协商、存储值验证和安全重启策略
-├── Localizable.xcstrings        # ko + en + ja + zh-Hans 翻译 (Xcode String Catalog,237 个 key)
+├── Localizable.xcstrings        # ko + en + ja + zh-Hans 翻译 (Xcode String Catalog,248 个 key)
 ├── main.swift                   # 显式 entry point (NSApp.run)
 ├── Info.plist                   # bundle metadata (xcodegen 自动生成)
 ├── DiskOUT.entitlements         # 空 plist。防止 project.yml 中 entitlements 明确指定的陷阱
@@ -320,7 +320,7 @@ printf 'Failed build preserved at: %s\n' "$FAILED_APP"
 |---|---|
 | 添加快捷键 preset | `AppDelegate.swift` 中的 `SettingsHotkeyPreset` |
 | 自动推出默认值 | `SleepEject.enabled` 的 default 值 |
-| 重新挂载 backoff 间隔 | 调用 `tryRemount(bsd:delays:operationID:)` 时的 `delays: [0, 1, 3, 7]` |
+| 重新挂载 backoff 间隔 | 调用 `tryRemount(target:delays:operationID:shouldContinue:)` 时的 `delays: [0, 1, 3, 7]` |
 | 菜单文本 | `populateMenu(_:snapshot:isRefreshing:)` 中的字符串 |
 
 键码参考 Carbon `Events.h` 的 `kVK_ANSI_*` 常量。

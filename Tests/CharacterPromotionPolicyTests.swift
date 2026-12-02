@@ -185,6 +185,24 @@ private enum CharacterPromotionPolicyTests {
             return
         }
 
+        test("Christmas trial is independent, lasts 72 hours and restores Halloween") {
+            let fixture = PromotionFixture()
+            let store = fixture.store()
+            try begin(store)
+            let christmas = CharacterLaunchCampaign.christmas2026
+            try expect(CharacterLaunchCampaign.current(purchasable: [.halloween]) == campaign, "keep Halloween announcement before Christmas sales")
+            try expect(CharacterLaunchCampaign.current(purchasable: [.halloween, .christmas]) == christmas, "prioritize new Christmas launch")
+            try expect(!store.startTrial(christmas, owned: [], purchasable: [], at: start), "active trial cannot be overwritten")
+            _ = store.cancelTrial()
+            try expect(store.startTrial(christmas, owned: [.halloween], purchasable: [], at: start), "preview before sales")
+            let saved = selection(.characters, .halloween)
+            let restored = fixture.store()
+            try expect(restored.effectiveSelection(saved: saved, owned: [.halloween], at: end.addingTimeInterval(-1)).collection == .christmas,
+                       "trial persists until original deadline")
+            try expect(restored.effectiveSelection(saved: saved, owned: [.halloween], at: end) == saved, "return to saved collection")
+            try expect(!restored.startTrial(christmas, owned: [], purchasable: [.christmas], at: end), "trial consumed once per pack")
+        }
+
         test("announcement is consumed only by markAnnounced and persists across restart") {
             let fixture = PromotionFixture()
             let store = fixture.store()

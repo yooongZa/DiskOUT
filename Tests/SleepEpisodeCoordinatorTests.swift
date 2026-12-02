@@ -30,6 +30,7 @@ private enum SleepEpisodeCoordinatorTests {
         testDisplayOnlyScreenWakeStillSchedulesRemount()
         testDisplayAndSystemSleepOverlapWaitsForFullWake()
         testLidOpenInsideSystemSleepWaitsForFullWake()
+        testDeferredMountOnLidOpen()
         testWakeWhileClosedDoesNotRemount()
         testOpenBeforeCleanCallbackSchedulesWhenTargetArrives()
         testDuplicateWakeSchedulesOnce()
@@ -49,7 +50,114 @@ private enum SleepEpisodeCoordinatorTests {
         testRepeatedLidJoinPreservesEpisodeForceLedger()
         testCurrentLidRefreshPrefersItsEpisodeForceLedger()
         testPowerBoundaryWaitsForRefreshAndRetriesAtMostOnce()
+        testClosedLidReconnectMounts()
+        testExternalDesktop()
+        testReconnectPartitionsAndReplacement()
+        testReconnectCancellationAndWake()
         print("SleepEpisodeCoordinatorTests: PASS")
+    }
+
+    private static func testExternalDesktop() {
+        let open = LidDiskMode.open, desktop = LidDiskMode.externalDesktop
+        for bit in [false, true] {
+            expect(open.updating(closed: true, causesSleep: bit, external: (true, true)) == desktop,
+                   "active external display keeps disks usable regardless of the order of lid and power signals")
+            expect(open.updating(closed: true, causesSleep: bit, external: (false, false)) == .closedForSleep,
+                   "ordinary lid close keeps its eject policy")
+        }
+        expect(desktop.updating(closed: true, causesSleep: true, external: (true, false)) == desktop,
+               "display sleep on the same dock is not a second lid close")
+        expect(desktop.updating(closed: true, causesSleep: false, external: nil) == desktop,
+               "an unavailable display list cannot eject an active desktop")
+        expect(open.updating(closed: true, causesSleep: true, external: (true, false)) == .closedForSleep,
+               "an inactive external screen alone does not start an external desktop")
+        expect(desktop.updating(closed: true, causesSleep: false, external: (false, false)) == .closedForSleep,
+               "undocking with the lid closed restores lid protection")
+        expect(desktop.updating(closed: false, causesSleep: false, external: (true, true)) == .open,
+               "physical open exits desktop mode")
+    }
+
+    private static func testClosedLidReconnectMounts() {
+        var reconnects = LidReconnectCoordinator()
+        let original = disk("disk5", generation: 7, mediaRegistryEntryID: 70)
+        expect(!reconnects.observeMountedVolume("disk5s1", target: original,
+                                               closedLidGeneration: nil, enabled: true),
+               "open-lid mount is remembered without ejecting")
+        expect(!reconnects.observeMountedVolume("disk5s1", target: original,
+                                               closedLidGeneration: 1, enabled: true),
+               "same connected volume must not be re-ejected by a description or manual remount")
+        let replugged = disk("disk5", generation: 8, mediaRegistryEntryID: 80)
+        expect(reconnects.observeMountedVolume("disk5s1", target: replugged,
+                                              closedLidGeneration: 1, enabled: true),
+               "replug with the lid still closed must schedule an eject")
+        expect(!reconnects.observeMountedVolume("disk5s1", target: replugged,
+                                               closedLidGeneration: 1, enabled: true),
+               "duplicate DA mount descriptions must not create multiple jobs")
+        let batch = reconnects.takeBatch(closedLidGeneration: 1, enabled: true)
+        expect(batch?.targets == [replugged], "only the new physical connection is selected")
+        expect(!reconnects.hasPending, "claiming drains the queue without a retry loop")
+        expect(!reconnects.observeMountedVolume("disk6s1", target: disk("disk6"),
+                                               closedLidGeneration: 1, enabled: false),
+               "disabled lid setting never queues a newly mounted disk")
+        let connectedUnmounted = disk("disk7", generation: 30)
+        reconnects.observeConnection(connectedUnmounted, closedLidGeneration: nil, enabled: true)
+        expect(!reconnects.observeMountedVolume("disk7s1", target: connectedUnmounted,
+                                               closedLidGeneration: 1, enabled: true),
+               "manual first mount of a previously connected unmounted disk is preserved")
+        let delayed = disk("disk8", generation: 31)
+        reconnects.observeConnection(delayed, closedLidGeneration: 1, enabled: true)
+        expect(reconnects.observeMountedVolume("disk8s1", target: delayed,
+                                              closedLidGeneration: 1, enabled: true),
+               "connection while closed remains eligible when its volume appears later")
+    }
+
+    private static func testReconnectPartitionsAndReplacement() {
+        var reconnects = LidReconnectCoordinator()
+        let a = disk("disk5", generation: 10)
+        let b = disk("disk6", generation: 11)
+        for volume in ["disk5s1", "disk5s2"] {
+            reconnects.observeMountedVolume(volume, target: a, closedLidGeneration: 3, enabled: true)
+        }
+        reconnects.observeMountedVolume("disk6s1", target: b, closedLidGeneration: 3, enabled: true)
+        expect(reconnects.takeBatch(closedLidGeneration: 3, enabled: true)?.targets == [a, b],
+               "partition bursts collapse to one request per physical connection")
+        expect(reconnects.observeMountedVolume("disk5s3", target: a,
+                                              closedLidGeneration: 3, enabled: true),
+               "a late first-mounted sibling requires a fresh protected snapshot")
+        let replacement = disk("disk5", generation: 12)
+        reconnects.observeMountedVolume("disk5s1", target: replacement,
+                                        closedLidGeneration: 3, enabled: true)
+        expect(reconnects.takeBatch(closedLidGeneration: 3, enabled: true)?.targets == [replacement],
+               "BSD reuse replaces queued identity, never carries the old target forward")
+    }
+
+    private static func testReconnectCancellationAndWake() {
+        let target = disk("disk5", generation: 20)
+        let batch = LidReconnectBatch(lidGeneration: 4, targets: [target])
+        expect(batch.isCurrent(closedLidGeneration: 4, enabled: true), "same closed episode may submit")
+        expect(!batch.isCurrent(closedLidGeneration: nil, enabled: true), "opening cancels submission")
+        expect(!batch.isCurrent(closedLidGeneration: 5, enabled: true), "reclose rejects old queued work")
+        expect(!batch.isCurrent(closedLidGeneration: 4, enabled: false), "toggle off cancels submission")
+        for current: UInt64? in [nil, 5] {
+            var reconnects = LidReconnectCoordinator()
+            reconnects.observeMountedVolume("disk5s1", target: target, closedLidGeneration: 4, enabled: true)
+            expect(reconnects.takeBatch(closedLidGeneration: current, enabled: true) == nil,
+                   "delayed main-queue mount event cannot survive its lid episode")
+        }
+        var reconnects = LidReconnectCoordinator()
+        reconnects.observeMountedVolume("disk5s1", target: target, closedLidGeneration: 4, enabled: true)
+        expect(reconnects.takeBatch(closedLidGeneration: 4, enabled: false) == nil,
+               "disabled drain discards queued work")
+        var wake = SleepEpisodeCoordinator()
+        _ = wake.lidDidClose()
+        wake.systemSleepDidStart()
+        wake.automaticEjectDidStart(operationID: "reconnect", reason: "closedLidReconnect")
+        expect(wake.recordCleanUnmountTargets([target], operationID: "reconnect",
+                                               reason: "closedLidReconnect") == nil,
+               "clean reconnect eject remains unmounted while lid is closed")
+        expect(wake.wakeDidOccur(source: .screen) == nil, "DarkWake must not remount reconnect targets")
+        expect(wake.lidDidOpen() == nil, "lid open during system sleep waits for full wake")
+        expect(wake.wakeDidOccur(source: .system) != nil, "full wake restores clean reconnect targets")
     }
 
     private static func testWorkspaceWakeCannotConsumeIOKitOwnedBoundary() {
@@ -329,6 +437,22 @@ private enum SleepEpisodeCoordinatorTests {
                "lid open before the ordered powered-on edge must not mount during DarkWake")
         expect(state.wakeDidOccur(source: .system) != nil,
                "full wake after lid open must schedule the retained target")
+    }
+
+    private static func testDeferredMountOnLidOpen() {
+        var state = SleepEpisodeCoordinator()
+        let target = SleepRemountTarget(wholeDiskBSD: "disk7", physicalGeneration: 2, mediaRegistryEntryID: 19)
+        let generation = state.lidDidClose().generation
+        expect(!state.deferReconnectMount(target, connectedDuring: nil, enabled: true), "existing connection")
+        expect(!state.deferReconnectMount(target, connectedDuring: generation, enabled: false), "setting off")
+        expect(state.deferReconnectMount(target, connectedDuring: generation, enabled: true), "new connection")
+        expect(state.deferReconnectMount(target, connectedDuring: generation, enabled: true), "duplicate request")
+        expect(state.wakeDidOccur(source: .screen) == nil, "screen wake while closed")
+        let schedule = state.lidDidOpen()!
+        expect(!state.deferReconnectMount(target, connectedDuring: generation, enabled: true), "open lid")
+        expect(state.claimRemount(schedule.token)?.disks == [target], "restore exact target once")
+        _ = state.lidDidClose()
+        expect(!state.deferReconnectMount(target, connectedDuring: generation, enabled: true), "stale lid episode")
     }
 
     private static func testWakeWhileClosedDoesNotRemount() {

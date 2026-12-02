@@ -85,7 +85,9 @@ final class ManualDiskResultLedger: @unchecked Sendable {
             return outcomes.contains(where: \.succeeded)
                 ? String(localized: "Some disk operations failed") : ManualDiskOutcome.failed.title
         }
-        if outcomes.contains(.forced) { return ManualDiskOutcome.forced.title }
-        return outcomes.first?.title ?? String(localized: "No disk operation performed")
+        for outcome in [ManualDiskOutcome.forced, .ejected, .mounted, .absent] where outcomes.contains(outcome) {
+            return outcome.title
+        }
+        return String(localized: "No disk operation performed")
     }
 }

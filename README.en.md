@@ -40,7 +40,7 @@ Core features are free · macOS 13+ · Apple Silicon · Apple notarized
 
 DiskOUT tries a normal unmount first. Manual eject and `Eject and Sleep` ask before proceeding when a drive is being written to, and explain what blocked an eject when it fails. Time Machine disks and drives you exclude are left out of auto-eject.
 
-Disk operations, numbers, all 13 basic characters are free. Only seasonal character packs are paid: 2026 Halloween includes 10 characters for USD 3.90 as a one-time purchase, usable year-round. Select a collection and preview 10 animated characters in Settings → Characters.
+Disk operations, numbers, all 13 basic characters are free. The 2026 Halloween and 2026 Christmas packs each include 10 characters for a one-time purchase of USD 3.90 per pack. Both can be used year-round. Select a collection and preview 10 animated characters in Settings → Characters.
 
 ---
 
@@ -58,7 +58,7 @@ Disk operations, numbers, all 13 basic characters are free. Only seasonal charac
 
 1. Double-click the DMG → drag DiskOUT to **Applications**
 2. On first launch, macOS asks once → click **Open**
-3. A number appears in your menu bar (`0` if no externals)
+3. The menu bar shows the default character and the number of mounted external drives.
 
 ### Requirements
 
@@ -106,7 +106,7 @@ If even force unmount fails, the disk is left alone — we won't risk data corru
 <details>
 <summary><b>Is it free?</b></summary>
 
-Disk operations, numbers, all 13 basic characters are free. Only seasonal character packs are paid: 2026 Halloween includes 10 characters for USD 3.90 as a one-time purchase, usable year-round. Select a collection and preview 10 animated characters in Settings → Characters.
+Disk operations, numbers, all 13 basic characters are free. The 2026 Halloween and 2026 Christmas packs each include 10 characters for a one-time purchase of USD 3.90 per pack. Both can be used year-round. Select a collection and preview 10 animated characters in Settings → Characters.
 
 </details>
 
@@ -147,7 +147,7 @@ Fix: quit the app holding the external before sleeping, or turn **Allow Force Un
 
 ## Known limitations
 
-- **Clamshell mode (external monitor + power + lid closed)**: lid-close auto-eject starts from the raw lid signal even when macOS stays awake. Turn off lid-close auto-eject if you intend to keep working in clamshell mode.
+- In **clamshell mode**, closing the lid while using an external display keeps drives mounted. Reconnected SSDs mount as usual. System sleep still follows your sleep settings.
 - **Sleep-origin attribution**: public macOS IOKit notifications do not identify the exact requester. DiskOUT still runs Whole normal for active/unknown classifications; attribution only decides whether Force is authorized.
 - **Busy drives**: manual eject, Eject and Sleep, and lid close may try one force unmount after busy or a 2-second clean-callback timeout, so work still in progress can be interrupted. Idle, display, and forced sleep remain normal Whole only.
 - **Cable disconnected before clean completion**: unplugging before the clean callback or after an eject failure can still produce the macOS improper-eject warning. Disconnect only after success is confirmed.
@@ -179,7 +179,7 @@ See the [release notes](https://github.com/yooongZa/DiskOUT/releases) for techni
 | Global hotkey (mount) | Default <kbd>⌃</kbd><kbd>⌘</kbd><kbd>E</kbd> — bulk mount unmounted externals. Configurable |
 | Right-click = eject all | Right-click or ctrl+left-click the menu bar icon. Disable in Settings → Eject Behavior for opt-out (prevents accidental ejection) |
 | **Mount unmounted externals** | Auto-shown menu section when candidates exist. Click = mount, <kbd>⌘</kbd>+click = mount + open in Finder |
-| **Mount state consistency** | `diskutil list -plist external` snapshot calculates mounted / unmounted together, reducing stale state in the mounted section |
+| **Mount state consistency** | DiskOUT reads mounted and unmounted drives from Disk Arbitration. At startup, it uses `diskutil list -plist external` until the list is ready. |
 | **Disk-type icons** | `sdcard` icon when `diskutil info -plist` confirms SD card signals, `externaldrive` family otherwise |
 | **Eject on system sleep** | Configure in Settings → Eject Behavior. Idle sleep, Apple-menu/power-key sleep, and active/unknown classifications all try whole-disk DA normal. Attribution only selects the Force policy |
 | **Eject on display sleep (optional)** | Configure in Settings → Eject Behavior, default OFF. Designed for `pmset sleep=0` setups. Whole-disk DA normal only; successful disks remount when the display wakes |
@@ -193,7 +193,7 @@ See the [release notes](https://github.com/yooongZa/DiskOUT/releases) for techni
 | **Hotkey conflict auto-fix** | If eject / mount / eject-and-sleep would share the same preset, the conflict is detected + one is auto-moved + alerted |
 | **Shortcut and permission hints** | Global shortcuts work without Accessibility permission. The menu reports registration conflicts and links to System Settings when notification permission is blocked |
 | **Fine-grained notification toggles** | Separate toggles for all / success / failure notifications. All ON by default. If macOS blocks notifications, Settings shows the status and opens the relevant System Settings page |
-| **Localization (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` with 237 keys. The app checks the full system language preference list and picks the first supported language, falling back to English only when none match. Settings → General → Language supports system default or an explicit override |
+| **Localization (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` with 248 keys. The app checks the full system language preference list and picks the first supported language, falling back to English only when none match. Settings → General → Language supports system default or an explicit override |
 | **Auto-update (Sparkle 2)** | 24h background check. On new version, no modal — just a small systemRed `●` in the menu bar + an "Update to X.Y.Z…" menu item with the same red-dot prefix (gentle reminder). On click, DiskOUT closes the status menu, starts the Sparkle check, and makes bounded foreground requests for the checking, update-presentation, and no-update/error modal stages. EdDSA(Ed25519) + Apple Code Signing double verification. Appcast on GitHub Pages, DMG on GitHub Releases — free hosting |
 | **Per-disk auto-eject exclude** | Per-disk toggles in the bottom *"Auto-Eject Excluded Disks"* submenu. Volume UUID-based (survives cable/port changes). Affects auto path only — explicit eject still works |
 | **Time Machine auto-protect** | TM backup disks auto-detected (`Backups.backupdb` / `.com.apple.timemachine.donotpresent`) → excluded from auto-eject on first sighting + 1 notification. Menu shows clock icon + a Time Machine badge (macOS 14+; parenthetical on 13) |
@@ -225,7 +225,7 @@ See the [release notes](https://github.com/yooongZa/DiskOUT/releases) for techni
 diskOUT/
 ├── AppDelegate.swift            # Main logic (diskutil exec, menu cache, sleep/wake handling)
 ├── LanguageRuntime.swift        # language negotiation, stored-value validation, safe relaunch policy
-├── Localizable.xcstrings        # ko + en + ja + zh-Hans translations (Xcode String Catalog, 237 keys)
+├── Localizable.xcstrings        # ko + en + ja + zh-Hans translations (Xcode String Catalog, 248 keys)
 ├── main.swift                   # Explicit entry point (NSApp.run)
 ├── Info.plist                   # bundle metadata (xcodegen generated)
 ├── DiskOUT.entitlements         # empty plist. Prevents entitlements pitfalls in project.yml
@@ -320,7 +320,7 @@ Most things are in the menu's **Settings…**. Code-only items:
 |---|---|
 | Add a hotkey preset | `SettingsHotkeyPreset` in `AppDelegate.swift` |
 | Auto-eject default | `SleepEject.enabled` default value |
-| Remount backoff intervals | `delays: [0, 1, 3, 7]` in the `tryRemount(bsd:delays:operationID:)` call |
+| Remount backoff intervals | `delays: [0, 1, 3, 7]` in the `tryRemount(target:delays:operationID:shouldContinue:)` call |
 | Menu text | The strings inside `populateMenu(_:snapshot:isRefreshing:)` |
 
 Key codes use Carbon `Events.h` `kVK_ANSI_*` constants.

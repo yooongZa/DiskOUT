@@ -31,8 +31,8 @@ final class CharacterAnnouncementView: NSView {
         for (view, count) in zip(previewViews, campaign.previewCounts) {
             view.imageScaling = .scaleNone
             view.contentTintColor = .labelColor
-            view.setAccessibilityLabel(HalloweenCharacter.character(for: count)?.title)
-            view.widthAnchor.constraint(equalToConstant: count == 2
+            view.setAccessibilityLabel(campaign.collection.accessibilityTitle(for: count))
+            view.widthAnchor.constraint(equalToConstant: CharacterArtwork.isBicycle(campaign.collection.visual(for: count))
                 ? UI.characterPreviewSize * 30 / 21 : UI.characterPreviewSize).isActive = true
             view.heightAnchor.constraint(equalToConstant: UI.characterPreviewSize).isActive = true
         }

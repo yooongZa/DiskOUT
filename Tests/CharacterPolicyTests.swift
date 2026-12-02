@@ -25,7 +25,7 @@ import Foundation
             check(CharacterPresentationPolicy.visual(selection: selection, owned: [.halloween], count: count) == .numbers, "out of range stays exact numeric")
         }
         // Buying or refunding either pack never changes the other pack's permission.
-        let ownerships: [Set<CharacterPack>] = [[], [.baseMotion], [.halloween], Set(CharacterPack.allCases)]
+        let ownerships: [Set<CharacterPack>] = [[], [.baseMotion], [.halloween], [.christmas], [.halloween, .christmas], Set(CharacterPack.allCases)]
         for owned in ownerships {
             for collection in CharacterCollection.allCases {
                 selection.collection = collection
@@ -34,6 +34,8 @@ import Foundation
                     if collection == .halloween && owned.contains(.halloween) {
                         expected = (0...9).contains(count)
                             ? .halloween(expectedCharacters[count], animated: true) : .numbers
+                    } else if collection == .christmas && owned.contains(.christmas) {
+                        expected = ChristmasCharacter(rawValue: count).map(CharacterVisual.christmas) ?? .numbers
                     } else {
                         expected = (0...12).contains(count)
                             ? .basic(count: count, reactive: true) : .numbers
@@ -138,14 +140,21 @@ import Foundation
         check(activity.consume(sample(26, nil, 2)) == .unknown, "new mapping invalidates state")
         check(activity.consume(sample(27, nil, 2, 0)) == .rest, "no drives rests")
         let now = Date()
-        func lease(_ packs: Set<CharacterPack>, revision: Int64 = 10, ids: [String]? = nil, issued: Date? = nil, expiry: Date? = nil) -> CharacterEntitlementPayload {
-            .init(schemaVersion: 3, installID: "test", revision: revision, issuedAt: issued ?? now,
+        func lease(_ packs: Set<CharacterPack>, schema: Int = 4, revision: Int64 = 10, ids: [String]? = nil, issued: Date? = nil, expiry: Date? = nil) -> CharacterEntitlementPayload {
+            .init(schemaVersion: schema, installID: "test", revision: revision, issuedAt: issued ?? now,
                   expiresAt: expiry ?? now.addingTimeInterval(600), entitlements: (ids ?? CharacterPack.allCases.map(\.rawValue)).map {
                       .init(id: $0, status: CharacterPack(rawValue: $0).map { packs.contains($0) } == true ? .active : .free)
                   })
         }
         let both = lease(Set(CharacterPack.allCases))
-        check(both.accepts(installID: "test", now: now), "two grants valid")
+        check(both.accepts(installID: "test", now: now), "complete current catalog valid")
+        let oldIDs = [CharacterPack.baseMotion.rawValue, CharacterPack.halloween.rawValue]
+        let cached = lease([.halloween], schema: 3, ids: oldIDs)
+        check(cached.accepts(installID: "test", now: now) && cached.activePacks == [.halloween], "schema 3 cache survives upgrade")
+        check(both.accepts(installID: "test", now: now, previous: cached), "upgrade signed catalog")
+        check(!cached.accepts(installID: "test", now: now, previous: both), "no catalog downgrade")
+        check(!lease([.christmas], schema: 3).accepts(installID: "test", now: now), "old schema cannot grant Christmas")
+        check(!lease([], ids: oldIDs).accepts(installID: "test", now: now), "schema 4 needs Christmas status")
         check(lease([.halloween]).activePacks == [.halloween], "independent grants")
         check(!lease([], revision: 9).accepts(installID: "test", now: now, previous: both), "old revision rejected")
         check(!both.accepts(installID: "other", now: now), "bound installation")

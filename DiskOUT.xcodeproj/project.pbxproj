@@ -27,7 +27,9 @@
 		5DC53311F05A8A11E3894139 /* DiskActivityPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BA76708DDF535A724FB1ED /* DiskActivityPolicy.swift */; };
 		61FD966FCFA11BFD3B66FA13 /* PaddleBilling.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EC0B7318D0615479CF2EFB9 /* PaddleBilling.swift */; };
 		68338131FDE242192B11D010 /* SleepEpisodeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11BF93D3BDA0DEDCABF19B9 /* SleepEpisodeCoordinator.swift */; };
+		6BD6A5257293DD25D8D90B18 /* ChristmasCharacters.png in Resources */ = {isa = PBXBuildFile; fileRef = 454BF0BD2DE6963D2A852E58 /* ChristmasCharacters.png */; };
 		6E991C3577A5365CDF9ACA0C /* PremiumStatusCharacters.png in Resources */ = {isa = PBXBuildFile; fileRef = ACFEC8A78861352EF16B2EEF /* PremiumStatusCharacters.png */; };
+		7523D8899A1F7D3583B376CB /* ChristmasWorkshop.png in Resources */ = {isa = PBXBuildFile; fileRef = 86B82BD6711C13454241265A /* ChristmasWorkshop.png */; };
 		772BB3DE9A7F68F3F0299E83 /* CharacterSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71C8A3D5233C17DB3F69005C /* CharacterSettingsView.swift */; };
 		7BAFBE8B28951CD32B87BA5A /* SleepUnmountPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D544B97EEC4FF82E7DFC464 /* SleepUnmountPolicy.swift */; };
 		810652675D49F82940AA06AC /* CharacterPromotionPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2ABFD395E1D5AA080A4C824 /* CharacterPromotionPolicy.swift */; };
@@ -64,6 +66,7 @@
 		3DF0BFE9CF9FEE450100946F /* HalloweenCharacters.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = HalloweenCharacters.png; sourceTree = "<group>"; };
 		41E6237D05464B7B78D4D542 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		44CDE422E8407721E3B40C1C /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		454BF0BD2DE6963D2A852E58 /* ChristmasCharacters.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ChristmasCharacters.png; sourceTree = "<group>"; };
 		4C2C108D6A15105812DD7D13 /* GlobalHotkeyController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalHotkeyController.swift; sourceTree = "<group>"; };
 		5C3CA000CEBE16AA084A992B /* ManualDiskOperationPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManualDiskOperationPolicy.swift; sourceTree = "<group>"; };
 		61E4AF25EAFBC50EE5F0265D /* PremiumAccessPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumAccessPolicy.swift; sourceTree = "<group>"; };
@@ -78,6 +81,7 @@
 		7BE92ED93345A62EF0786B23 /* BasicFox.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = BasicFox.png; sourceTree = "<group>"; };
 		7D544B97EEC4FF82E7DFC464 /* SleepUnmountPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepUnmountPolicy.swift; sourceTree = "<group>"; };
 		80CEA68DC9D657D501C0DEA2 /* HalloweenBicycleRest.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = HalloweenBicycleRest.png; sourceTree = "<group>"; };
+		86B82BD6711C13454241265A /* ChristmasWorkshop.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ChristmasWorkshop.png; sourceTree = "<group>"; };
 		8AE3FB77ABEA83464780A0AF /* PremiumStatusCharacters@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "PremiumStatusCharacters@2x.png"; sourceTree = "<group>"; };
 		9FA1C96727FF4307B242AB26 /* DiskClassification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskClassification.swift; sourceTree = "<group>"; };
 		A07183D1040FF104BCAEE3E0 /* HalloweenBroom.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = HalloweenBroom.png; sourceTree = "<group>"; };
@@ -118,6 +122,8 @@
 				74A0011A5FA68393C540806C /* BasicBicycle.png */,
 				A3CBF64993C7F9689D9D76F5 /* BasicCharacters.png */,
 				7BE92ED93345A62EF0786B23 /* BasicFox.png */,
+				454BF0BD2DE6963D2A852E58 /* ChristmasCharacters.png */,
+				86B82BD6711C13454241265A /* ChristmasWorkshop.png */,
 				E934EA99E78ABE334C423D98 /* HalloweenBicycle.png */,
 				80CEA68DC9D657D501C0DEA2 /* HalloweenBicycleRest.png */,
 				082769891B6356BACFF91FB5 /* HalloweenBicycleSleepingGhost.png */,
@@ -247,6 +253,8 @@
 				B8495B1DF983164C0F91DA65 /* BasicBicycle.png in Resources */,
 				917731C06A63FF4DC562AD1F /* BasicCharacters.png in Resources */,
 				0358FF9B02C93A81F269B374 /* BasicFox.png in Resources */,
+				6BD6A5257293DD25D8D90B18 /* ChristmasCharacters.png in Resources */,
+				7523D8899A1F7D3583B376CB /* ChristmasWorkshop.png in Resources */,
 				9FFC514942B2FCD8B5D5798F /* HalloweenBicycle.png in Resources */,
 				A490F5EA29939E4E9E7BEF4D /* HalloweenBicycleRest.png in Resources */,
 				E489436FD52D159F4DAB63E9 /* HalloweenBicycleSleepingGhost.png in Resources */,
@@ -337,9 +345,10 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 38;
+				CURRENT_PROJECT_VERSION = 40;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 495S4FVMCB;
+				DISKOUT_CHRISTMAS_PRICE_ID = pri_01m8tn2yktaj8p3w8khmj1qge9;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -358,7 +367,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 0.6.10;
+				MARKETING_VERSION = 0.6.12;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -405,9 +414,10 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 38;
+				CURRENT_PROJECT_VERSION = 40;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 495S4FVMCB;
+				DISKOUT_CHRISTMAS_PRICE_ID = pri_01m8tn2yktaj8p3w8khmj1qge9;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -420,7 +430,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 0.6.10;
+				MARKETING_VERSION = 0.6.12;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

@@ -15,7 +15,8 @@ enum CharacterArtwork {
     static func image(visual: CharacterVisual, state: CharacterMotionState, frame: Int,
                       basicImage: NSImage? = nil, pose: CharacterRenderPose? = nil,
                       halloweenStore: HalloweenArtworkStore = .shared, renderSize: CGFloat = 21,
-                      basicStore: BasicArtworkStore = .shared, preserveMenuBarLayout: Bool = false) -> NSImage? {
+                      basicStore: BasicArtworkStore = .shared, christmasStore: ChristmasArtworkStore = .shared,
+                      preserveMenuBarLayout: Bool = false) -> NSImage? {
         guard visual != .numbers else { return nil }
         let pose = pose ?? .init(frame: frame % frameCount(for: visual), sleepStep: state == .rest ? 8 : 0,
             breathFrame: state == .rest ? frame % 12 : 0, zFrame: state == .rest ? frame % 28 : -1)
@@ -25,6 +26,7 @@ enum CharacterArtwork {
         if case .halloween(let character, _) = visual {
             guard halloweenStore.hasArtwork(for: character) else { return nil }
         }
+        if case .christmas(let character) = visual, !christmasStore.hasArtwork(for: character) { return nil }
         let bicycle = isBicycle(visual)
         // Settings can enlarge the menu bar layout without squeezing bicycles into a square.
         // Larger review renders still fit the same 30 × 21 drawing inside a square.
@@ -55,6 +57,7 @@ enum CharacterArtwork {
                 context.cgContext.translateBy(x: -10.5, y: -1.5)
             }
             switch visual {
+            case .christmas(let character): drawChristmas(character, store: christmasStore, pose: pose, state: state)
             case .numbers: break
             case .basic(let count, _):
                 if count == 2 { drawBicycle(basicStore: basicStore, halloweenStore: halloweenStore, halloween: false, pose: pose, state: state) }
@@ -65,6 +68,9 @@ enum CharacterArtwork {
             }
             context.cgContext.restoreGState()
             if state == .rest, pose.zFrame >= 0 {
+                if visual == .christmas(.snowman) {
+                    context.cgContext.setShadow(offset: .zero, blur: 0.65, color: NSColor.white.cgColor)
+                }
                 let marks = sleepMarkLayout(for: visual)
                 if menuBarLayout || renderSize <= 21 {
                     menuBarSleepMark(frame: pose.zFrame, onLeft: marks.origin < 10,
@@ -76,7 +82,7 @@ enum CharacterArtwork {
             NSGraphicsContext.restoreGraphicsState()
             image.addRepresentation(bitmap)
         }
-        image.isTemplate = true
+        image.isTemplate = visual != .christmas(.snowman)
         image.alignmentRect = NSRect(origin: .zero, size: image.size)
         return image
     }
@@ -108,11 +114,13 @@ enum CharacterArtwork {
         switch visual {
         case .basic(let count, _): return [4, 5, 9].contains(count)
         case .halloween(let character, _): return [.hound, .desk, .fox].contains(character)
+        case .christmas: return true
         case .numbers: return false
         }
     }
 
     private static func sleepMarkLayout(for visual: CharacterVisual) -> (origin: CGFloat, drift: CGFloat) {
+        if case .christmas(.reindeer) = visual { return (2.4, 0) } // Antlers occupy the upper right.
         if needsSleepRoom(visual) { return (18, 0) }
         switch visual {
         case .basic(let count, _):
@@ -129,7 +137,7 @@ enum CharacterArtwork {
             case .bicycle, .spider: return (2.4, 2.6)
             default: return (15.3, 2.6)
             }
-        case .numbers: return (15.3, 2.6)
+        case .christmas, .numbers: return (15.3, 2.6)
         }
     }
 
@@ -932,4 +940,117 @@ final class BasicArtworkStore {
     func sprite(for count: Int) -> HalloweenArtworkStore.Sprite? { sprites[count] }
     func hasArtwork(for count: Int) -> Bool { sprites[count] != nil }
     var hasCompleteCollection: Bool { (0...12).allSatisfy { hasArtwork(for: $0) } }
+}
+
+/// The wreath keeps its original layout. The nine selected redraws are already
+/// padded to a 21-point canvas. Preserve the snowman's white fill and transparent exterior.
+final class ChristmasArtworkStore {
+    static let shared = ChristmasArtworkStore(bundle: .main)
+    private let bundle: Bundle
+    init(bundle: Bundle) { self.bundle = bundle }
+
+    private lazy var sprites: [ChristmasCharacter: HalloweenArtworkStore.Sprite] = {
+        var result: [ChristmasCharacter: HalloweenArtworkStore.Sprite] = [:]
+        if let original = HalloweenArtworkStore.load("ChristmasWorkshop", bundle: bundle, width: 2172, height: 724) {
+            result[.wreath] = HalloweenArtworkStore.mask(original, crop: CGRect(x: 0, y: 0, width: 740, height: 724), trim: false)
+        }
+        let tile = 252
+        guard let sheet = HalloweenArtworkStore.load("ChristmasCharacters", bundle: bundle, width: 3*tile, height: 3*tile) else {
+            return result
+        }
+        for character in ChristmasCharacter.allCases where character != .wreath {
+            let index = character.rawValue - 1
+            let cell = CGRect(x: index % 3 * tile, y: index / 3 * tile, width: tile, height: tile)
+            if let image = sheet.cropping(to: cell) {
+                result[character] = .init(image: NSImage(cgImage: image, size: cell.size), sourceBounds: cell)
+            }
+        }
+        return result
+    }()
+
+    func sprite(_ character: ChristmasCharacter) -> HalloweenArtworkStore.Sprite? { sprites[character] }
+    func hasArtwork(for character: ChristmasCharacter) -> Bool { sprite(character) != nil }
+}
+
+private extension CharacterArtwork {
+    /// Geometry is in 21-point menu bar coordinates, with the origin at the bottom left.
+    static func pivot(_ x: CGFloat, _ y: CGFloat, angle: CGFloat, _ draw: () -> Void) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        context.translateBy(x: x, y: y)
+        context.rotate(by: angle)
+        context.translateBy(x: -x, y: -y)
+        draw()
+        context.restoreGState()
+    }
+
+    static func drawChristmas(_ character: ChristmasCharacter, store: ChristmasArtworkStore,
+                              pose: CharacterRenderPose, state: CharacterMotionState) {
+        guard let context = NSGraphicsContext.current?.cgContext, let sprite = store.sprite(character) else { return }
+        let sleeping = CGFloat(pose.sleepAmount)
+        let phase = CGFloat(pose.frame) * .pi / 3
+        let stride: CGFloat = state == .active || state == .busy ? 1 - sleeping : 0
+        let swing = stride * sin(phase)
+        let lift = stride * (1 - cos(phase)) / 2
+        let breath = sleeping * (1 - cos(CGFloat(pose.breathFrame) * .pi / 6)) / 2
+        let busy = state == .busy
+        context.translateBy(x: 0, y: breath * 0.36)
+        let canvas = CGRect(x: 0, y: 0, width: 21, height: 21)
+        switch character {
+        case .wreath:
+            let factor = min(17 / sprite.image.size.width, 17 / sprite.image.size.height)
+            let w = sprite.image.size.width * factor, h = sprite.image.size.height * factor
+            let rect = CGRect(x: (21-w)/2, y: (21-h)/2, width: w, height: h)
+            pivot(10.5, 17, angle: swing * (busy ? 0.13 : 0.065)) {
+                sprite.draw(in: rect, part: CGRect(x: 0, y: 0.28, width: 1, height: 0.72))
+                context.saveGState()
+                let join = rect.minY + 0.28*h
+                context.translateBy(x: 0, y: join)
+                context.scaleBy(x: 1, y: 1 - 0.11*(breath + lift))
+                context.translateBy(x: 0, y: -join)
+                sprite.draw(in: rect, part: CGRect(x: 0, y: 0, width: 1, height: 0.28))
+                context.restoreGState()
+            }
+        case .santa:
+            // The clear gap above the brim lets the crown and pompom lean together.
+            let brim: CGFloat = 0.34
+            sprite.draw(in: canvas, part: CGRect(x: 0, y: 0, width: 1, height: brim))
+            pivot(10.5, 21*brim, angle: swing*(busy ? 0.15 : 0.09) - sleeping*0.12) {
+                sprite.draw(in: canvas, part: CGRect(x: 0, y: brim, width: 1, height: 1-brim))
+            }
+        case .bells:
+            let knot: CGFloat = 0.69
+            sprite.draw(in: canvas, part: CGRect(x: 0, y: knot, width: 1, height: 1-knot))
+            for side in 0..<2 {
+                let sign: CGFloat = side == 0 ? -1 : 1
+                let angle = busy ? sign*swing*0.15 : sign*(side == 0 ? lift : stride-lift)*0.12
+                pivot(10.5, 21*knot, angle: angle) {
+                    sprite.draw(in: canvas, part: CGRect(x: CGFloat(side)/2, y: 0, width: 0.5, height: knot))
+                }
+            }
+        case .tree:
+            pivot(10.5, 3.3, angle: swing*(busy ? 0.13 : 0.075) - sleeping*0.08) { sprite.draw(in: canvas) }
+        case .reindeer:
+            context.translateBy(x: 0, y: (busy ? 0.75 : 0.4)*lift)
+            pivot(9, 5, angle: swing*(busy ? 0.15 : 0.09) - sleeping*0.13) { sprite.draw(in: canvas) }
+        case .cookie:
+            context.translateBy(x: 0, y: lift*(busy ? 1.05 : 0.65))
+            pivot(10.5, 5, angle: swing*(busy ? 0.13 : 0.08) - sleeping*0.08) { sprite.draw(in: canvas) }
+        case .snowflake:
+            pivot(10.5, 10.5, angle: phase/6*stride - sleeping*0.18) { sprite.draw(in: canvas) }
+        case .cane:
+            context.translateBy(x: 0, y: lift*(busy ? 1.25 : 0.75))
+            pivot(8, 3.5, angle: swing*0.12 - sleeping*0.10) { sprite.draw(in: canvas) }
+        case .snowman:
+            pivot(10.5, 5, angle: swing*(busy ? 0.14 : 0.08) - sleeping*0.11) { sprite.draw(in: canvas) }
+        case .scroll:
+            // Keep the rolled top steady while the checked list unfurls beneath it.
+            let fold: CGFloat = 0.64
+            sprite.draw(in: canvas, part: CGRect(x: 0, y: fold, width: 1, height: 1-fold))
+            context.translateBy(x: 0, y: 21*fold)
+            context.scaleBy(x: 1, y: 1 + lift*(busy ? 0.11 : 0.07) - sleeping*0.15)
+            context.translateBy(x: 0, y: -21*fold)
+            sprite.draw(in: canvas, part: CGRect(x: 0, y: 0, width: 1, height: fold))
+        }
+    }
 }

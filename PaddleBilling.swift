@@ -18,6 +18,7 @@ struct PaddleBillingConfiguration {
         characterPacksEnabled = infoDictionary["DiskOUTCharacterPacksEnabled"] as? Bool ?? false
         characterPriceIDs = [
             .baseMotion: infoDictionary["DiskOUTBaseMotionPriceID"] as? String ?? "",
+            .christmas: infoDictionary["DiskOUTChristmasPriceID"] as? String ?? "",
             .halloween: infoDictionary["DiskOUTHalloweenPriceID"] as? String ?? "",
         ]
         oneTimePriceID = (infoDictionary["DiskOUTPaddleOneTimePriceID"] as? String)?
@@ -475,6 +476,9 @@ final class PaddleBillingController {
         request.setValue(installationID, forHTTPHeaderField: "X-DiskOUT-Install-ID")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
+        if configuration.characterPacksEnabled {
+            request.setValue("4", forHTTPHeaderField: "X-DiskOUT-Character-Schema")
+        }
         refreshGeneration += 1
         let generation = refreshGeneration
         let task = session.dataTask(with: request) { [weak self] data, response, error in

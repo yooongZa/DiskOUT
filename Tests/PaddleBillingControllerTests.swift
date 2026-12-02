@@ -385,13 +385,35 @@ private enum PaddleBillingControllerTests {
     }
 
     private static func testMissingConfigurationFailsClosedWithoutNetwork() {
+        let publicKey = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
+        let fields = [
+            ("DiskOUTBillingBaseURL", "https://billing.test"),
+            ("DiskOUTPaddleOneTimePriceID", oneTimePriceID),
+            ("DiskOUTEntitlementPublicKey", publicKey),
+        ]
+        // 97b20853: starting an incompletely configured app must leave the Keychain alone.
+        for mask in 0..<(1 << fields.count) {
+            var settings: [String: Any] = [:]
+            for (i, field) in fields.enumerated() where mask & (1 << i) != 0 {
+                settings[field.0] = field.1
+            }
+            let configuration = PaddleBillingConfiguration(infoDictionary: settings)
+            if settings.count == fields.count {
+                expect(configuration.isConfigured, "complete billing fixture must be usable")
+            } else {
+                verifyDisabledBilling(configuration, fields: settings.keys.sorted())
+            }
+        }
+    }
+
+    private static func verifyDisabledBilling(_ configuration: PaddleBillingConfiguration, fields: [String]) {
         StubURLProtocol.reset { _, _ in
             StubURLProtocol.Plan(data: Data())
         }
         let session = makeSession()
         let store = makeStore()
         let controller = PaddleBillingController(
-            configuration: PaddleBillingConfiguration(infoDictionary: [:]),
+            configuration: configuration,
             secureStore: store,
             session: session,
             purchasePollDelays: [0.001]
@@ -403,13 +425,13 @@ private enum PaddleBillingControllerTests {
         controller.startPurchasePolling()
         pumpMainRunLoop(for: 0.03)
 
-        expect(!controller.isConfigured, "missing billing configuration remains unconfigured")
-        expect(!controller.hasPremiumAccess, "missing billing configuration fails closed")
-        expect(StubURLProtocol.requestCount == 0, "missing billing configuration performs no request")
-        expect(store.readAccounts.isEmpty, "disabled billing performs no Keychain reads")
-        expect(store.writtenAccounts.isEmpty, "disabled billing performs no Keychain writes")
+        expect(!controller.isConfigured, "incomplete configuration \(fields)")
+        expect(!controller.hasPremiumAccess, "incomplete configuration granted access \(fields)")
+        expect(StubURLProtocol.requestCount == 0, "incomplete configuration sent a request \(fields)")
+        expect(store.readAccounts.isEmpty, "incomplete configuration read Keychain \(fields)")
+        expect(store.writtenAccounts.isEmpty, "incomplete configuration wrote Keychain \(fields)")
         expect(!controller.isPurchasePolling && pollingChanges.isEmpty,
-               "disabled billing cannot enter purchase polling")
+               "incomplete configuration started purchase polling \(fields)")
         controller.stop()
         session.invalidateAndCancel()
     }
@@ -1350,6 +1372,17 @@ private enum PaddleBillingControllerTests {
         controller.refreshAfterReturningFromCheckout()
         expect(StubURLProtocol.requestCount == 1,
                "callback and activation races join the in-flight entitlement request")
+        for deliveryMask in 0..<8 {
+            for bit in 0..<3 {
+                if deliveryMask & (1 << bit) == 0 {
+                    controller.refreshAfterPurchaseCallback()
+                } else {
+                    controller.refreshAfterReturningFromCheckout()
+                }
+            }
+            expect(StubURLProtocol.requestCount == 1,
+                   "repeated checkout hints share one request, deliveryMask=\(deliveryMask)")
+        }
 
         deliveryGate.signal()
         expect(waitUntil { controller.hasPremiumAccess },
@@ -2035,21 +2068,24 @@ private enum PaddleBillingControllerTests {
             "DiskOUTCharacterPacksEnabled": true,
             "DiskOUTBaseMotionPriceID": "pri_" + String(repeating: "b", count: 26),
             "DiskOUTHalloweenPriceID": "pri_" + String(repeating: "c", count: 26),
+            "DiskOUTChristmasPriceID": "pri_" + String(repeating: "d", count: 26),
         ])
-        func envelope(_ packs: Set<CharacterPack>, revision: Int64) throws -> Data {
-            let payload = CharacterEntitlementPayload(schemaVersion: 3, installID: installationID,
+        func envelope(_ packs: Set<CharacterPack>, revision: Int64, schema: Int = 4) throws -> Data {
+            let available: [CharacterPack] = schema == 3 ? [.baseMotion, .halloween] : CharacterPack.allCases
+            let payload = CharacterEntitlementPayload(schemaVersion: schema, installID: installationID,
                 revision: revision, issuedAt: Date(), expiresAt: Date().addingTimeInterval(600),
-                entitlements: CharacterPack.allCases.map { .init(id: $0.rawValue, status: packs.contains($0) ? .active : .free) })
+                entitlements: available.map { .init(id: $0.rawValue, status: packs.contains($0) ? .active : .free) })
             let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
             let bytes = try encoder.encode(payload)
             return try JSONEncoder().encode(SignedEnvelope(payload: bytes.base64EncodedString(),
                 signature: key.signature(for: bytes).base64EncodedString()))
         }
-        let legacyMotion = try envelope([.baseMotion], revision: 1)
+        let legacyMotion = try envelope([.baseMotion, .halloween], revision: 1, schema: 3)
         let both = try envelope(Set(CharacterPack.allCases), revision: 2)
         let revoked = try envelope([.halloween], revision: 3)
         var response = legacyMotion
         StubURLProtocol.reset { _, request in
+            expect(request.value(forHTTPHeaderField: "X-DiskOUT-Character-Schema") == "4", "request expanded catalog")
             expect(request.url?.path == "/v2/entitlements", "character ownership route")
             return StubURLProtocol.Plan(data: response)
         }
@@ -2059,18 +2095,18 @@ private enum PaddleBillingControllerTests {
         var result: Bool?
         controller.refresh { result = $0 }
         expect(waitUntil { result != nil }, "Halloween refresh completes")
-        expect(controller.ownedCharacterPacks == [.baseMotion], "retired motion purchase remains restorable")
-        expect(!controller.canPurchase(.baseMotion) && controller.canPurchase(.halloween), "only seasonal products can be bought")
+        expect(controller.ownedCharacterPacks == [.baseMotion, .halloween], "both historic purchases restored from schema 3")
+        expect(!controller.canPurchase(.baseMotion) && controller.canPurchase(.christmas), "only new seasonal products can be bought")
         expect(configuration.checkoutURL(installationID: installationID, bindingSecret: "test", product: .baseMotion) == nil, "retired motion checkout blocked even before ownership")
         controller.startPurchasePolling(for: .baseMotion)
         expect(!controller.isPurchasePolling, "retired motion cannot start purchase polling")
-        let checkout = controller.checkoutURL(for: .halloween)!
-        expect(URLComponents(url: checkout, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "product", value: "halloween_v1")) == true, "checkout targets product")
-        controller.startPurchasePolling(for: .halloween)
+        let checkout = controller.checkoutURL(for: .christmas)!
+        expect(URLComponents(url: checkout, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "product", value: "christmas_2026_v1")) == true, "checkout targets product")
+        controller.startPurchasePolling(for: .christmas)
         expect(controller.isPurchasePolling, "second purchase polls while first is owned")
         response = both
         result = nil; controller.refresh { result = $0 }
-        expect(waitUntil { controller.ownedCharacterPacks.count == 2 }, "second grant arrives")
+        expect(waitUntil { controller.ownedCharacterPacks == Set(CharacterPack.allCases) }, "second grant arrives")
         expect(!controller.isPurchasePolling, "target grant stops polling")
         response = revoked
         result = nil; controller.refresh { result = $0 }
