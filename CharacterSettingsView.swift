@@ -13,8 +13,6 @@ final class CharacterSettingsView: NSStackView {
     private let trialStatus: (CharacterPack) -> CharacterTrialStatus
     private let startTrial: (CharacterPack) -> Void
     private let endTrial: () -> Void
-    private let announcementsEnabled: () -> Bool
-    private let setAnnouncementsEnabled: (Bool) -> Void
     private var draft: CharacterSelection
     private var lastSelection: CharacterSelection
     private var lastOwned: Set<CharacterPack>
@@ -31,8 +29,6 @@ final class CharacterSettingsView: NSStackView {
     private let trialTitle = NSTextField(labelWithString: "")
     private let trialDetail = NSTextField(wrappingLabelWithString: "")
     private let trialButton = NSButton()
-    private let announcementToggle = NSButton(checkboxWithTitle: String(localized: "Show new character announcements"),
-                                              target: nil, action: nil)
     private let animator = CharacterGalleryAnimator(renderSize: UI.characterPreviewSize)
     private var previewVisible = false
     private var windowObserver: NSObjectProtocol?
@@ -48,14 +44,11 @@ final class CharacterSettingsView: NSStackView {
          trialStatus: @escaping (CharacterPack) -> CharacterTrialStatus = { _ in .unavailable },
          startTrial: @escaping (CharacterPack) -> Void = { _ in },
          endTrial: @escaping () -> Void = {},
-         announcementsEnabled: @escaping () -> Bool = { true },
-         setAnnouncementsEnabled: @escaping (Bool) -> Void = { _ in },
          layoutChanged: @escaping () -> Void = {}) {
         self.selection = selection; self.owned = owned; self.purchasable = purchasable
         self.busy = busy; self.apply = apply; self.purchase = purchase; self.layoutChanged = layoutChanged
         self.effectiveSelection = effectiveSelection; self.trialStatus = trialStatus
         self.startTrial = startTrial; self.endTrial = endTrial
-        self.announcementsEnabled = announcementsEnabled; self.setAnnouncementsEnabled = setAnnouncementsEnabled
         draft = effectiveSelection?() ?? selection(); lastSelection = selection(); lastOwned = owned()
         super.init(frame: .zero)
         orientation = .vertical; alignment = .leading; spacing = UI.spacing
@@ -127,9 +120,6 @@ final class CharacterSettingsView: NSStackView {
         offer.addArrangedSubview(offerText); offer.addArrangedSubview(NSView()); offer.addArrangedSubview(purchaseButton)
         addArrangedSubview(offer)
         offer.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
-        announcementToggle.font = .systemFont(ofSize: UI.captionSize)
-        announcementToggle.target = self; announcementToggle.action = #selector(announcementPreferenceChanged)
-        addArrangedSubview(announcementToggle)
         appliedStatusLabel.font = .systemFont(ofSize: UI.captionSize)
         appliedStatusLabel.textColor = .secondaryLabelColor
 
@@ -201,7 +191,6 @@ final class CharacterSettingsView: NSStackView {
         let activeTitle = displayed.display == .numbers ? String(localized: "Numbers") : activeCollection.title
         appliedStatusLabel.stringValue = String(localized: "Using: \(activeTitle)")
             + (activeTrial ? " · " + String(localized: "Trial") : "")
-        announcementToggle.state = announcementsEnabled() ? .on : .off
         trialRow.isHidden = true
         if let pack = draft.collection.paidPack, !numbers, !packs.contains(pack) {
             offer.isHidden = false
@@ -278,10 +267,6 @@ final class CharacterSettingsView: NSStackView {
         default: return
         }
         refresh(); layoutChanged()
-    }
-
-    @objc private func announcementPreferenceChanged() {
-        setAnnouncementsEnabled(announcementToggle.state == .on)
     }
 
     deinit {

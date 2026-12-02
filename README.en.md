@@ -177,27 +177,27 @@ See the [release notes](https://github.com/yooongZa/DiskOUT/releases) for techni
 | **Eject and Sleep** | Runs DA Whole normal requests per physical disk in parallel. With **Allow Force Unmount** enabled, busy or 2 seconds without a clean callback starts one `Whole|Force` request. All disks must report clean within 10 seconds before `pmset sleepnow`; clean exact media are remounted at the real wake |
 | Global hotkey (eject) | Default <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> (IME-independent, physical key code comparison). Preset configurable in settings |
 | Global hotkey (mount) | Default <kbd>⌃</kbd><kbd>⌘</kbd><kbd>E</kbd> — bulk mount unmounted externals. Configurable |
-| Right-click = eject all | Right-click or ctrl+left-click the menu bar icon. Disable in Settings → Eject Behavior for opt-out (prevents accidental ejection) |
+| Right-click = eject all | Right-click or ctrl+left-click the menu bar icon. Disable in Settings → Disks for opt-out (prevents accidental ejection) |
 | **Mount unmounted externals** | Auto-shown menu section when candidates exist. Click = mount, <kbd>⌘</kbd>+click = mount + open in Finder |
 | **Mount state consistency** | DiskOUT reads mounted and unmounted drives from Disk Arbitration. At startup, it uses `diskutil list -plist external` until the list is ready. |
 | **Disk-type icons** | `sdcard` icon when `diskutil info -plist` confirms SD card signals, `externaldrive` family otherwise |
-| **Eject on system sleep** | Configure in Settings → Eject Behavior. Idle sleep, Apple-menu/power-key sleep, and active/unknown classifications all try whole-disk DA normal. Attribution only selects the Force policy |
-| **Eject on display sleep (optional)** | Configure in Settings → Eject Behavior, default OFF. Designed for `pmset sleep=0` setups. Whole-disk DA normal only; successful disks remount when the display wakes |
+| **Eject on system sleep** | Configure in Settings → Disks. Idle sleep, Apple-menu/power-key sleep, and active/unknown classifications all try whole-disk DA normal. Attribution only selects the Force policy |
+| **Eject on display sleep (optional)** | Configure in Settings → Disks, default OFF. Designed for `pmset sleep=0` setups. Whole-disk DA normal only; successful disks remount when the display wakes |
 | **Remount on wake / display wake** | Only the exact physical disks cleanly ejected by DiskOUT get remounted. If enumeration fails, treated as user-removed and stays silent |
 | **DMG / sparseimage exclusion** | Mounted images filtered via `hdiutil info -plist` (1s timeout) + `diskutil info` fallback. Unmounted candidates excluded by `BusProtocol == "Disk Image"` |
 | Eject path | Every DiskOUT eject—manual, lid, idle, display, forced sleep, and Eject and Sleep—starts with DA Whole normal. A policy-authorized path with **Allow Force Unmount** enabled submits at most one Whole Force request per physical disk and episode after busy or 2 seconds without a clean callback. Disconnect and unknown errors do not authorize Force |
 | Result notifications | **Silent** banner + menu bar icon ✓ / ! / ✗ (unified circle-family symbols). Only negative outcomes (failures, remount failures, sleep eject failures) or background events are kept in Notification Center; user-triggered successes show a brief banner only |
 | Parallel eject | `DispatchGroup` for N drives ejected concurrently |
 | **Launch at login** | Configure in Settings → General. Uses `SMAppService.mainApp`; `.requiresApproval` appears as a mixed state with a “needs approval” label and a link to System Settings |
-| **Settings window** | <kbd>⌘</kbd><kbd>,</kbd> or menu “Settings…”. System Settings-style **toolbar with 6 panes** — General (login · language · error reporting) / Eject Behavior (sleep · display sleep · Music/Photos · force unmount · right-click) / Notifications / Hotkeys / Characters (purchase · restore · status) / About (version · updates · links). Per-pane height transition, every non-obvious option gets a description line |
+| **Settings window** | <kbd>⌘</kbd><kbd>,</kbd> or menu “Settings…”. The four tabs are General (startup, language, notifications, and diagnostics), Disks (automatic ejection, exclusions, and hotkeys), Characters, and About. |
 | **Hotkey conflict auto-fix** | If eject / mount / eject-and-sleep would share the same preset, the conflict is detected + one is auto-moved + alerted |
 | **Shortcut and permission hints** | Global shortcuts work without Accessibility permission. The menu reports registration conflicts and links to System Settings when notification permission is blocked |
 | **Fine-grained notification toggles** | Separate toggles for all / success / failure notifications. All ON by default. If macOS blocks notifications, Settings shows the status and opens the relevant System Settings page |
-| **Localization (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` with 248 keys. The app checks the full system language preference list and picks the first supported language, falling back to English only when none match. Settings → General → Language supports system default or an explicit override |
+| **Localization (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` with 254 keys. The app checks the full system language preference list and picks the first supported language, falling back to English only when none match. Settings → General → Language supports system default or an explicit override |
 | **Auto-update (Sparkle 2)** | 24h background check. On new version, no modal — just a small systemRed `●` in the menu bar + an "Update to X.Y.Z…" menu item with the same red-dot prefix (gentle reminder). On click, DiskOUT closes the status menu, starts the Sparkle check, and makes bounded foreground requests for the checking, update-presentation, and no-update/error modal stages. EdDSA(Ed25519) + Apple Code Signing double verification. Appcast on GitHub Pages, DMG on GitHub Releases — free hosting |
-| **Per-disk auto-eject exclude** | Per-disk toggles in the bottom *"Auto-Eject Excluded Disks"* submenu. Volume UUID-based (survives cable/port changes). Affects auto path only — explicit eject still works |
+| **Per-disk auto-eject exclude** | Select volumes in Settings → Disks. Volume UUID-based (survives cable/port changes). Affects auto path only — explicit eject still works |
 | **Time Machine auto-protect** | TM backup disks auto-detected (`Backups.backupdb` / `.com.apple.timemachine.donotpresent`) → excluded from auto-eject on first sighting + 1 notification. Menu shows clock icon + a Time Machine badge (macOS 14+; parenthetical on 13) |
-| **External library app handling** | Settings → Eject Behavior toggle (default OFF). When ON, Music / Photos quit gracefully before automatic sleep/display eject or **Eject and Sleep**, freeing external-library locks. Only apps that accepted quit are relaunched once in the background after wake; overlapping sleep events do not lose the relaunch record |
+| **External library app handling** | Settings → Disks toggle (default OFF). When ON, Music / Photos quit gracefully before automatic sleep/display eject or **Eject and Sleep**, freeing external-library locks. Only apps that accepted quit are relaunched once in the background after wake; overlapping sleep events do not lose the relaunch record |
 
 </details>
 
@@ -225,7 +225,7 @@ See the [release notes](https://github.com/yooongZa/DiskOUT/releases) for techni
 diskOUT/
 ├── AppDelegate.swift            # Main logic (diskutil exec, menu cache, sleep/wake handling)
 ├── LanguageRuntime.swift        # language negotiation, stored-value validation, safe relaunch policy
-├── Localizable.xcstrings        # ko + en + ja + zh-Hans translations (Xcode String Catalog, 248 keys)
+├── Localizable.xcstrings        # ko + en + ja + zh-Hans translations (Xcode String Catalog, 254 keys)
 ├── main.swift                   # Explicit entry point (NSApp.run)
 ├── Info.plist                   # bundle metadata (xcodegen generated)
 ├── DiskOUT.entitlements         # empty plist. Prevents entitlements pitfalls in project.yml

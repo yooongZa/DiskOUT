@@ -564,6 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 // DA is authoritative for that transition, so the menu cache must not keep the
                 // removed disk as a mountable row for up to its normal five-second TTL.
                 DiskMenuSnapshotCache.invalidate()
+                self?.settingsWindowController?.refreshExcludedDisks()
                 self?.scheduleMountedDriveCountRefresh()
             }
         }
@@ -1419,7 +1420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         if !unavailableHotkeys.isEmpty {
             let item = NSMenuItem(title: String(localized: "Shortcut unavailable"),
-                                 action: #selector(showSettingsWindow(_:)), keyEquivalent: "")
+                                 action: #selector(showDiskSettings(_:)), keyEquivalent: "")
             item.target = self
             item.toolTip = unavailableHotkeys.joined(separator: ", ")
             menu.addItem(item)
@@ -1613,32 +1614,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             menu.addItem(approve)
         }
 
-        // 자동 추출 제외 디스크 submenu — 식별 가능한 (UUID 있는) 디스크가 1개 이상일 때만 노출.
-        // submenu 안에 디스크 별 토글 — 사용자가 디스크 항목 클릭 = 추출 (1단계) 보장하면서
-        // 토글 기능도 남기는 구조.
-        let togglableDrives = drives.filter { $0.volumeUUID != nil }
-        if !togglableDrives.isEmpty {
-            let parent = NSMenuItem(title: String(localized: "Auto-Eject Excluded Disks"),
-                                    action: nil, keyEquivalent: "")
-            let sub = NSMenu()
-            for drive in togglableDrives {
-                guard let uuid = drive.volumeUUID else { continue }
-                let toggle = NSMenuItem(title: drive.name,
-                                        action: #selector(toggleExcludeVolume(_:)),
-                                        keyEquivalent: "")
-                toggle.target = self
-                toggle.representedObject = uuid
-                toggle.state = ExcludedVolumes.isExcluded(uuid) ? .on : .off
-                sub.addItem(toggle)
-            }
-            parent.submenu = sub
-            menu.addItem(parent)
-        }
-
-        if menu.items.last?.isSeparatorItem != true {
-            menu.addItem(NSMenuItem.separator())
-        }
-
         // Sparkle 자동 업데이트 — gentle reminder.
         // pendingUpdate 가 있으면 (자동 체크에서 발견된 미설치 업데이트) 메뉴 안에서도 강조 표시.
         // 메뉴바 아이콘 옆 빨간 점과 짝을 이뤄, 사용자가 메뉴 열면 즉시 발견 가능.
@@ -1703,13 +1678,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         log.info("menuWillOpen: built in \(String(format: "%.3f", elapsed), privacy: .public)s drives=\(drives.count, privacy: .public) unmounted=\(unmounted.count, privacy: .public) refreshing=\(isRefreshing, privacy: .public)")
     }
 
-    /// 디스크별 *"자동 추출 제외"* 토글. representedObject = Volume UUID.
-    @objc private func toggleExcludeVolume(_ sender: NSMenuItem) {
-        guard let uuid = sender.representedObject as? String else { return }
-        ExcludedVolumes.toggle(uuid)
-        log.info("ExcludedVolumes toggled \(uuid, privacy: .public) → excluded=\(ExcludedVolumes.isExcluded(uuid), privacy: .public)")
-    }
-
     @objc private func showSettingsWindow(_ sender: Any?) {
         dismissCharacterAnnouncement()
         reconcileCharacterTrial()
@@ -1770,6 +1738,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             ))
         }
         settingsWindowController?.show()
+    }
+
+    @objc private func showDiskSettings(_ sender: Any?) {
+        showSettingsWindow(sender)
+        settingsWindowController?.showDiskPane()
     }
 
     @objc private func showPremiumSettings(_ sender: Any?) {
@@ -7582,6 +7555,10 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
     private var forcedSleepToggle: NSButton!
     private var displaySleepToggle: NSButton!
     private var libraryAppToggle: NSButton!
+    private var announcementToggle: NSButton!
+    private let excludedDiskRows = NSStackView()
+    private let advancedDiskOptions = NSStackView()
+    private let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: UI.settingsPaneWidth, height: 1))
     private var notificationsToggle: NSButton!
     private var successNotificationsToggle: NSButton!
     private var failureNotificationsToggle: NSButton!
@@ -7606,16 +7583,14 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
 
     /// 설정 페인 — 시스템 설정과 같은 툴바 스타일 (아이콘+라벨 탭, 페인별 높이, 창 제목 = 페인 이름).
     private enum Pane: String, CaseIterable {
-        case general, eject, notifications, hotkeys, premium, about
+        case general, disks, premium, about
 
         var identifier: NSToolbarItem.Identifier { NSToolbarItem.Identifier(rawValue) }
 
         var label: String {
             switch self {
             case .general: return String(localized: "General")
-            case .eject: return String(localized: "Eject Behavior")
-            case .notifications: return String(localized: "Notifications")
-            case .hotkeys: return String(localized: "Hotkeys")
+            case .disks: return String(localized: "Disks")
             case .premium: return String(localized: "Characters")
             case .about: return String(localized: "About")
             }
@@ -7624,9 +7599,7 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
         var symbolName: String {
             switch self {
             case .general: return "gearshape"
-            case .eject: return "eject"
-            case .notifications: return "bell"
-            case .hotkeys: return "keyboard"
+            case .disks: return "externaldrive"
             case .premium: return "star.circle"
             case .about: return "info.circle"
             }
@@ -7667,11 +7640,12 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
         window.toolbar = toolbar
         window.toolbarStyle = .preference
 
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
         paneViews = [
             .general: makeGeneralPane(),
-            .eject: makeEjectPane(),
-            .notifications: makeNotificationsPane(),
-            .hotkeys: makeHotkeysPane(),
+            .disks: makeDiskPane(),
             .premium: makePremiumPane(),
             .about: makeAboutPane(),
         ]
@@ -7701,6 +7675,10 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
     func refreshExternalState() {
         guard isWindowLoaded else { return }
         refreshControls()
+    }
+
+    func showDiskPane() {
+        showPane(.disks, animated: window?.isVisible == true)
     }
 
     func showPremiumPane() {
@@ -7752,16 +7730,48 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
         window.toolbar?.selectedItemIdentifier = pane.identifier
         window.title = pane.label
 
-        view.layoutSubtreeIfNeeded()
-        let size = NSSize(width: Self.paneWidth, height: view.fittingSize.height)
-        let contentFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
-        var frame = window.frame
-        frame.origin.y += frame.height - contentFrame.height
-        frame.size = contentFrame.size
-
-        window.contentView = view
+        fitPane(view, animated: animated)
         characterPicker?.setPreviewVisible(pane == .premium)
-        window.setFrame(frame, display: true, animate: animated && window.isVisible)
+        if pane == .disks { refreshExcludedDisks() }
+    }
+
+    /// Keep the top edge in reach when a disclosure or a permission warning adds rows.
+    private func fitPane(_ view: NSView, animated: Bool = false) {
+        guard let window else { return }
+        view.layoutSubtreeIfNeeded()
+        let size = NSSize(width: Self.paneWidth, height: ceil(view.fittingSize.height))
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        let available = (window.screen ?? NSScreen.main)?.visibleFrame
+        let needsScroll = available.map { frame.height > $0.height } ?? false
+        let enteringScrollView = needsScroll && scrollView.documentView !== view
+        let previousTop = window.frame.maxY
+        if needsScroll, let available {
+            frame.size.height = available.height
+            if enteringScrollView { scrollView.documentView = view }
+            view.setFrameSize(size)
+            if window.contentView !== scrollView { window.contentView = scrollView }
+        } else if window.contentView !== view {
+            scrollView.documentView = nil
+            window.contentView = view
+        }
+        frame.origin = NSPoint(x: window.frame.minX, y: previousTop - frame.height)
+        if let available {
+            frame.origin.y = max(available.minY, min(frame.minY, available.maxY - frame.height))
+        }
+        if window.frame != frame {
+            window.setFrame(frame, display: true, animate: animated && window.isVisible)
+        }
+        if enteringScrollView {
+            scrollView.tile()
+            scrollView.layoutSubtreeIfNeeded()
+            let top = view.isFlipped ? view.bounds.minY : view.bounds.maxY - 1
+            view.scrollToVisible(NSRect(x: 0, y: top, width: 1, height: 1))
+        }
+    }
+
+    private func resizeIfSelected(_ pane: Pane) {
+        guard window?.toolbar?.selectedItemIdentifier == pane.identifier, let view = paneViews[pane] else { return }
+        fitPane(view)
     }
 
     // MARK: Pane builders
@@ -7797,16 +7807,18 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
                                         action: #selector(toggleCrashReporting(_:)))
 
         return pane([
-            settingRow(loginToggle, description: String(localized: "Auto-start DiskOUT when you log in")),
-            formGrid(rows: [(String(localized: "Language"), languagePopup)]),
+            sectionTitle(String(localized: "App Settings")),
+            loginToggle,
+            pickerRows([(String(localized: "Language"), languagePopup)]),
+            sectionTitle(String(localized: "Notifications")),
+            makeNotificationSettings(),
+            sectionTitle(String(localized: "Diagnostics")),
             settingRow(crashReportingToggle,
                        description: String(localized: "Sends only crash type, anonymized stack traces, and error categories. Never disk names, file paths, or your identity.")),
         ])
     }
 
-    /// 추출 동작 — 잠자기 연동 3종 + 추출 전략 + 우클릭. (이전엔 General/Eject Behavior 에
-    /// 흩어져 있던 것을 "추출이 언제·어떻게 일어나는가" 기준으로 한 페인에 모음.)
-    private func makeEjectPane() -> NSView {
+    private func makeDiskPane() -> NSView {
         sleepToggle = checkbox(title: String(localized: "Eject on system sleep"), action: #selector(toggleSleepEject(_:)))
         lidCloseToggle = checkbox(title: String(localized: "Eject on lid close"), action: #selector(toggleLidCloseEject(_:)))
         forcedSleepToggle = checkbox(title: String(localized: "Eject on forced sleep (experimental)"), action: #selector(toggleForcedSleepEject(_:)))
@@ -7816,19 +7828,89 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
         rightClickEjectToggle = checkbox(title: String(localized: "Right-click menu bar icon to eject all"),
                                          action: #selector(toggleRightClickEject(_:)))
 
-        return pane([
-            settingRow(sleepToggle, description: String(localized: "This option tries a whole-disk normal eject whenever macOS enters system sleep. Lid close and the forced-sleep experiment are controlled separately.")),
-            settingRow(lidCloseToggle, description: String(localized: "Eject all external drives the moment you close the lid.")),
+        sleepToggle.toolTip = String(localized: "This option tries a whole-disk normal eject whenever macOS enters system sleep. Lid close and the forced-sleep experiment are controlled separately.")
+        lidCloseToggle.toolTip = String(localized: "Eject all external drives the moment you close the lid.")
+        configureSection(advancedDiskOptions, views: [
             settingRow(forcedSleepToggle, description: String(localized: "When enabled, this best-effort option applies to every forced sleep confirmed by IOKit. DiskOUT briefly holds sleep and requests one normal eject only for physical disks confirmed idle. Active or uncertain disks are left untouched. It never force-unmounts or retries; sleep continues when the short limit is reached.")),
             settingRow(displaySleepToggle, description: String(localized: "Also eject when only the display goes to sleep — for Macs set to never sleep.")),
             settingRow(libraryAppToggle, description: String(localized: "Auto-quit Music and Photos before sleep, relaunch on wake. Useful when libraries are on external drives.")),
             settingRow(forceFallbackToggle, description: String(localized: "Every eject starts with a whole-disk normal unmount. When this setting is on, manual eject, Eject and Sleep, and lid close make one Force attempt if the disk is busy or no clean callback arrives within 2 seconds. Idle, display, and forced sleep never use Force.")),
             settingRow(rightClickEjectToggle, description: String(localized: "When off, right-click (and ctrl+click) opens the menu instead of ejecting all drives.")),
         ])
+        advancedDiskOptions.isHidden = true
+        let advanced = NSButton(title: String(localized: "More Eject Options"), target: self,
+                                action: #selector(toggleAdvancedDiskOptions(_:)))
+        advanced.bezelStyle = .inline
+        advanced.imagePosition = .imageLeading
+        advanced.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
+        configureSection(excludedDiskRows, views: [])
+        return pane([
+            sectionTitle(String(localized: "Automatic Ejection")), sleepToggle, lidCloseToggle,
+            sectionTitle(String(localized: "Auto-Eject Excluded Disks")), excludedDiskRows,
+            sectionTitle(String(localized: "Hotkeys")), makeHotkeyGrid(),
+            advanced, advancedDiskOptions,
+        ])
     }
 
-    private func makeNotificationsPane() -> NSView {
-        notificationsToggle = checkbox(title: String(localized: "Notifications"), action: #selector(toggleNotifications(_:)))
+    @objc private func toggleAdvancedDiskOptions(_ sender: NSButton) {
+        advancedDiskOptions.isHidden.toggle()
+        sender.image = NSImage(systemSymbolName: advancedDiskOptions.isHidden ? "chevron.right" : "chevron.down",
+                               accessibilityDescription: nil)
+        sender.setAccessibilityExpanded(!advancedDiskOptions.isHidden)
+        resizeIfSelected(.disks)
+    }
+
+    func refreshExcludedDisks() {
+        guard window?.toolbar?.selectedItemIdentifier == Pane.disks.identifier else { return }
+        if let snapshot = DiskMenuSnapshotCache.currentIfInstant() {
+            showExcludedDisks(snapshot)
+        } else {
+            let result = DiskMenuSnapshotCache.currentForMenu { [weak self] in self?.showExcludedDisks($0) }
+            showExcludedDisks(result.snapshot, refreshing: result.isRefreshing)
+        }
+    }
+
+    private func showExcludedDisks(_ snapshot: DiskMenuSnapshot, refreshing: Bool = false) {
+        for row in excludedDiskRows.arrangedSubviews { row.removeFromSuperview() }
+        for drive in snapshot.drives {
+            guard let uuid = drive.volumeUUID else { continue }
+            let name = drive.isTimeMachine ? "\(drive.name) · Time Machine" : drive.name
+            let button = checkbox(title: name, action: #selector(changeExcludedDisk(_:)))
+            button.identifier = NSUserInterfaceItemIdentifier(uuid)
+            button.toolTip = drive.url.path
+            button.cell?.lineBreakMode = .byTruncatingMiddle
+            button.widthAnchor.constraint(lessThanOrEqualToConstant: UI.settingsContentWidth).isActive = true
+            button.state = drive.isTimeMachine || ExcludedVolumes.isExcluded(uuid) ? .on : .off
+            button.isEnabled = !drive.isTimeMachine && !refreshing && snapshot.refreshError == nil
+            excludedDiskRows.addArrangedSubview(button)
+        }
+        if refreshing || snapshot.refreshError != nil || excludedDiskRows.arrangedSubviews.isEmpty {
+            let message: String
+            if refreshing {
+                message = String(localized: "Updating Disk Status…")
+            } else if snapshot.refreshError != nil {
+                message = String(localized: "Disk status update failed")
+            } else {
+                message = String(localized: "No eligible drives")
+            }
+            let label = NSTextField(labelWithString: message)
+            label.textColor = .secondaryLabelColor
+            excludedDiskRows.addArrangedSubview(label)
+        }
+        resizeIfSelected(.disks)
+    }
+
+    @objc private func changeExcludedDisk(_ sender: NSButton) {
+        guard let uuid = sender.identifier?.rawValue else { return }
+        ExcludedVolumes.setExcluded(sender.state == .on, for: uuid)
+        for case let button as NSButton in excludedDiskRows.arrangedSubviews
+            where button.isEnabled && button.identifier == sender.identifier {
+            button.state = sender.state
+        }
+    }
+
+    private func makeNotificationSettings() -> NSView {
+        notificationsToggle = checkbox(title: String(localized: "Disk operation notifications"), action: #selector(toggleNotifications(_:)))
         successNotificationsToggle = checkbox(title: String(localized: "Success notifications"), action: #selector(toggleSuccessNotifications(_:)))
         failureNotificationsToggle = checkbox(title: String(localized: "Failure notifications"), action: #selector(toggleFailureNotifications(_:)))
 
@@ -7842,33 +7924,37 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
                                               action: #selector(openNotificationSettings))
         notificationSettingsButton.bezelStyle = .rounded
 
-        // 무음 설계 안내 — 알림 동작에 대한 설명이므로 이 페인에 (이전엔 About 에 잘못 배치).
-        let hint = NSTextField(wrappingLabelWithString:
-            String(localized: "Notifications are silent by design — no sound. Look for the menu bar icon for results."))
-        hint.font = .systemFont(ofSize: UI.captionSize)
-        hint.textColor = .secondaryLabelColor
-        hint.preferredMaxLayoutWidth = Self.paneWidth - UI.windowPadding * 2
-
-        return pane([
+        let hint = String(localized: "Notifications are silent by design — no sound. Look for the menu bar icon for results.")
+        notificationsToggle.toolTip = hint
+        notificationsToggle.setAccessibilityHelp(hint)
+        notificationPermissionHint.isHidden = true
+        notificationSettingsButton.isHidden = true
+        announcementToggle = checkbox(title: String(localized: "Show new character announcements"),
+                                      action: #selector(toggleAnnouncements(_:)))
+        let stack = NSStackView()
+        configureSection(stack, views: [
             notificationsToggle,
             indented(successNotificationsToggle),
             indented(failureNotificationsToggle),
             notificationPermissionHint,
             notificationSettingsButton,
-            hint,
+            announcementToggle,
         ])
+        return stack
     }
 
-    private func makeHotkeysPane() -> NSView {
+    @objc private func toggleAnnouncements(_ sender: NSButton) {
+        premiumActions.setCharacterAnnouncementsEnabled(sender.state == .on)
+    }
+
+    private func makeHotkeyGrid() -> NSView {
         ejectHotkeyPopup = hotkeyPopup(action: #selector(ejectHotkeyChanged(_:)))
         mountHotkeyPopup = hotkeyPopup(action: #selector(mountHotkeyChanged(_:)))
         ejectAndSleepHotkeyPopup = optionalHotkeyPopup(action: #selector(ejectAndSleepHotkeyChanged(_:)))
-        return pane([
-            formGrid(rows: [
-                (String(localized: "Eject all"), ejectHotkeyPopup),
-                (String(localized: "Mount all"), mountHotkeyPopup),
-                (String(localized: "Eject and Sleep"), ejectAndSleepHotkeyPopup),
-            ]),
+        return pickerRows([
+            (String(localized: "Eject all"), ejectHotkeyPopup),
+            (String(localized: "Mount all"), mountHotkeyPopup),
+            (String(localized: "Eject and Sleep"), ejectAndSleepHotkeyPopup),
         ])
     }
 
@@ -7884,8 +7970,6 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
             effectiveSelection: premiumActions.effectiveCharacterSelection,
             trialStatus: premiumActions.characterTrialStatus,
             startTrial: premiumActions.startCharacterTrial, endTrial: premiumActions.endCharacterTrial,
-            announcementsEnabled: premiumActions.characterAnnouncementsEnabled,
-            setAnnouncementsEnabled: premiumActions.setCharacterAnnouncementsEnabled,
             layoutChanged: { [weak self] in self?.resizeCharacterPane() })
         premiumStatusLabel = NSTextField(wrappingLabelWithString: "")
         premiumStatusLabel.font = .systemFont(ofSize: UI.captionSize)
@@ -7915,12 +7999,7 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
     }
 
     private func resizeCharacterPane() {
-        guard let window, window.toolbar?.selectedItemIdentifier == Pane.premium.identifier,
-              let view = paneViews[.premium] else { return }
-        view.layoutSubtreeIfNeeded()
-        let height = window.frameRect(forContentRect: NSRect(x: 0, y: 0,
-            width: Self.paneWidth, height: view.fittingSize.height)).height
-        if abs(window.frame.height - height) > 0.5 { showPane(.premium, animated: false) }
+        resizeIfSelected(.premium)
     }
 
     private func makeAboutPane() -> NSView {
@@ -7994,6 +8073,20 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
 
     // MARK: Pane layout helpers
 
+    private func sectionTitle(_ title: String) -> NSTextField {
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: UI.captionSize, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+        return label
+    }
+
+    private func configureSection(_ stack: NSStackView, views: [NSView]) {
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = UI.rowSpacing
+        views.forEach(stack.addArrangedSubview)
+    }
+
     /// 페인 공통 컨테이너 — 고정폭, 24pt 여백, leading 정렬 세로 stack.
     /// bottom 제약 priority 999: showPane 높이 전환 애니메이션 중 일시 프레임 불일치 흡수.
     private func pane(_ views: [NSView]) -> NSView {
@@ -8045,17 +8138,16 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
         return row
     }
 
-    /// 우측 정렬 라벨 + 컨트롤의 2열 폼 — 고정 라벨폭 대신 자연 폭 (언어별 라벨 길이 자동 대응).
-    private func formGrid(rows: [(String, NSView)]) -> NSGridView {
-        let grid = NSGridView(views: rows.map { label, control in
-            let text = NSTextField(labelWithString: label)
-            return [text, control]
+    private func pickerRows(_ rows: [(String, NSPopUpButton)]) -> NSView {
+        let column = NSStackView()
+        configureSection(column, views: rows.map { title, picker in
+            picker.setAccessibilityLabel(title)
+            let row = NSStackView(views: [NSTextField(labelWithString: title), NSView(), picker])
+            row.alignment = .centerY
+            row.widthAnchor.constraint(equalToConstant: UI.settingsContentWidth).isActive = true
+            return row
         })
-        grid.rowSpacing = UI.rowSpacing
-        grid.columnSpacing = UI.spacing
-        grid.column(at: 0).xPlacement = .trailing
-        grid.rowAlignment = .firstBaseline
-        return grid
+        return column
     }
 
     private func linkButton(title: String, urlString: String) -> NSButton {
@@ -8135,6 +8227,7 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
         forcedSleepToggle.state = ForcedSleepEject.enabled ? .on : .off
         displaySleepToggle.state = DisplaySleepEject.enabled ? .on : .off
         libraryAppToggle.state = LibraryAppManagement.enabled ? .on : .off
+        announcementToggle.state = premiumActions.characterAnnouncementsEnabled() ? .on : .off
         notificationsToggle.state = SettingsStore.notificationsEnabled ? .on : .off
         successNotificationsToggle.state = SettingsStore.successNotificationsEnabled ? .on : .off
         failureNotificationsToggle.state = SettingsStore.failureNotificationsEnabled ? .on : .off
@@ -8195,8 +8288,10 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
             DispatchQueue.main.async {
                 guard let self else { return }
                 let denied = settings.authorizationStatus == .denied
+                guard self.notificationPermissionHint.isHidden == denied else { return }
                 self.notificationPermissionHint.isHidden = !denied
                 self.notificationSettingsButton.isHidden = !denied
+                self.resizeIfSelected(.general)
             }
         }
     }
@@ -11161,10 +11256,10 @@ enum ExcludedVolumes {
         set { UserDefaults.standard.set(Array(newValue).sorted(), forKey: key) }
     }
 
-    static func toggle(_ uuid: String) {
-        var s = uuids
-        if s.contains(uuid) { s.remove(uuid) } else { s.insert(uuid) }
-        uuids = s
+    static func setExcluded(_ excluded: Bool, for uuid: String) {
+        var updated = uuids
+        if excluded { updated.insert(uuid) } else { updated.remove(uuid) }
+        uuids = updated
     }
 
     static func add(_ uuid: String) {

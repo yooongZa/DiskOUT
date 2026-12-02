@@ -796,7 +796,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "충돌 유형, 익명화된 스택 추적, 오류 분류만 보냅니다. 디스크 이름, 파일 경로, 사용자 정보는 절대 보내지 않습니다."
+            "value": "충돌 유형, 익명화한 스택 추적, 오류 분류를 보냅니다. 디스크 이름과 파일 경로, 사용자 정보는 제외합니다."
           }
         },
         "ja": {
@@ -2219,7 +2219,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "로그인 시 자동 실행"
+            "value": "로그인 시 DiskOUT 실행"
           }
         },
         "ja": {
@@ -3194,31 +3194,205 @@
         }
       }
     },
-    "Eject Behavior": {
+    "App Settings": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eject Behavior"
+            "value": "App Settings"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "추출 동작"
+            "value": "앱 설정"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "取り出しの動作"
+            "value": "アプリ設定"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "推出行为"
+            "value": "App 设置"
+          }
+        }
+      }
+    },
+    "Automatic Ejection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic Ejection"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "자동 추출"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動取り出し"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动推出"
+          }
+        }
+      }
+    },
+    "Diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostics"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "진단"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "診断"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "诊断"
+          }
+        }
+      }
+    },
+    "Disk operation notifications": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disk operation notifications"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "디스크 작업 알림"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスク操作の通知"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磁盘操作通知"
+          }
+        }
+      }
+    },
+    "Disks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disks"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "디스크"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磁盘"
+          }
+        }
+      }
+    },
+    "More Eject Options": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More Eject Options"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "추출 세부 옵션"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取り出しの詳細設定"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多推出选项"
+          }
+        }
+      }
+    },
+    "No eligible drives": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No eligible drives"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "제외할 수 있는 드라이브가 없습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "除外できるドライブはありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有可排除的驱动器"
           }
         }
       }
@@ -3612,7 +3786,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "알림은 의도적으로 무음 — 결과는 메뉴바 아이콘으로 확인하세요."
+            "value": "알림은 소리 없이 표시합니다. 디스크 작업 결과는 메뉴바에서도 확인할 수 있습니다."
           }
         },
         "ja": {
@@ -3815,7 +3989,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "시스템 따라가기"
+            "value": "시스템 설정 따르기"
           }
         },
         "ja": {
@@ -3989,7 +4163,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "자동 추출 제외 디스크"
+            "value": "자동 추출에서 제외할 디스크"
           }
         },
         "ja": {

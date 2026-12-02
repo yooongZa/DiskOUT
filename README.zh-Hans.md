@@ -177,27 +177,27 @@ DiskOUT 的自动 (睡眠) 推出会先尝试正常 unmount,通常不会触发�
 | **推出并睡眠** | 按物理磁盘并行执行DA Whole normal；开启**允许强制卸载**后，busy或2秒内没有clean callback时执行一次`Whole|Force`。所有磁盘必须在10秒内clean成功才执行`pmset sleepnow`，并在真实wake时重新挂载同一物理介质 |
 | 全局热键 (推出) | 默认 <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> (与 中/英 输入法无关,使用物理键码比较)。可在设置中修改 E 系列 preset(预设) |
 | 全局热键 (挂载) | 默认 <kbd>⌃</kbd><kbd>⌘</kbd><kbd>E</kbd> — 批量挂载未挂载的外置。可在设置中修改 |
-| 右键 = 全部推出 | 右键或 ctrl+左键点击菜单栏图标。在设置 → Eject Behavior 中关闭后,右键会打开菜单 (防止误推出 opt-out) |
+| 右键 = 全部推出 | 右键或 ctrl+左键点击菜单栏图标。在设置 → 磁盘 中关闭后,右键会打开菜单 (防止误推出 opt-out) |
 | **挂载未挂载的外置** | 当有候选时菜单自动显示"未挂载的外置"区域。点击 = 挂载,<kbd>⌘</kbd>+点击 = 挂载 + 在访达中打开 |
 | **挂载 / 未挂载状态一致性** | DiskOUT 通过 Disk Arbitration 获取已挂载和未挂载的驱动器列表。应用刚启动、列表尚未就绪时，会使用 `diskutil list -plist external` 查询。 |
 | **磁盘类型图标** | 通过 `diskutil info -plist` 确认 SD card 信号时使用 `sdcard` 图标,其他外置使用 `externaldrive` 系图标 |
-| **系统睡眠时**自动推出 | 在“设置”→“推出行为”中配置。idle sleep、Apple菜单/电源键以及active/unknown判定都会尝试整盘DA normal；来源判定只决定Force policy |
-| **屏幕关闭时也自动推出** (可选) | 在“设置”→“推出行为”中配置，default OFF，适用于 `pmset sleep=0`。只做整盘 DA normal，成功的磁盘在屏幕唤醒后重新挂载 |
+| **系统睡眠时**自动推出 | 在“设置”→“磁盘”中配置。idle sleep、Apple菜单/电源键以及active/unknown判定都会尝试整盘DA normal；来源判定只决定Force policy |
+| **屏幕关闭时也自动推出** (可选) | 在“设置”→“磁盘”中配置，default OFF，适用于 `pmset sleep=0`。只做整盘 DA normal，成功的磁盘在屏幕唤醒后重新挂载 |
 | **wake / 屏幕亮起时重新挂载** | 只重新挂载由DiskOUT clean推出的同一物理磁盘。如果 enumerate(枚举) 不到,视为用户已分离,保持 silent |
 | **DMG / sparseimage 排除** | 已挂载映像通过 `hdiutil info -plist` 1 秒 timeout + `diskutil info` fallback,未挂载候选通过 `BusProtocol == "Disk Image"` 排除 |
 | 推出路径 | 手动、lid、idle、display、forced sleep及“推出并睡眠”等所有DiskOUT推出都从DA Whole normal开始。policy和设置允许的路径在busy或2秒clean无响应时，每个物理磁盘、每个episode最多执行一次Whole Force；断开和unknown error不会授权Force |
 | 结果通知 | **静音** banner + 菜单栏图标 ✓ / ! / ✗ (统一为 circle 系符号)。只有不在时发生或 negative 结果 (失败 · 重新挂载失败 · sleep 推出失败) 才**保留在通知中心**,本人 trigger + 成功仅短暂显示 banner |
 | 并行推出 | 用 `DispatchGroup` 同时推出 N 个驱动器 |
 | **登录时自动启动** | 在“设置”→“通用”中配置。使用 `SMAppService.mainApp`；`.requiresApproval` 以混合状态和“需要授权”标签显示，并引导至系统设置 |
-| **设置窗口** | <kbd>⌘</kbd><kbd>,</kbd> 或菜单“设置…”。采用系统设置风格的**6 个工具栏面板** — 通用 (登录 · 语言 · 错误报告) / 推出行为 (sleep · display sleep · Music/Photos · 强制卸载 · 右键) / 通知 / 热键 / Characters (购买 · 恢复 · 状态) / About (版本 · 更新 · 链接)。窗口高度随面板自动调整，不直观的选项均带说明行 |
+| **设置窗口** | <kbd>⌘</kbd><kbd>,</kbd> 或菜单“设置…”。四个标签页为通用（启动、语言、通知与诊断）、磁盘（自动推出、排除项和快捷键）、角色和关于。 |
 | **快捷键冲突自动修正** | 推出 / 挂载 / 推出并睡眠的快捷键保存为相同 preset 时检测冲突 + 自动移到其他 preset + alert |
 | **快捷键与权限提示** | 全局快捷键无需辅助功能权限。菜单会提示注册冲突，并在通知权限被禁用时提供系统设置入口 |
 | **通知精细控制** | 可分别设置全部通知、成功通知和失败通知，默认全部开启。若 macOS 在“系统设置”中关闭了通知，应用会显示状态并可直接打开相应设置 |
-| **多语言 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 248 个 key。遍历完整的系统首选语言列表并选择第一个受支持语言，仅在全部不受支持时回退到英语。可在设置 → 通用 → Language 中选择跟随系统或明确指定语言 |
+| **多语言 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 254 个 key。遍历完整的系统首选语言列表并选择第一个受支持语言，仅在全部不受支持时回退到英语。可在设置 → 通用 → Language 中选择跟随系统或明确指定语言 |
 | **自动更新 (Sparkle 2)** | 24 小时周期后台检查。发现新版本时不弹出对话框,只在**菜单栏图标上显示小 systemRed `●` + 菜单内"更新到 X.Y.Z…"项 (带同色红点前缀)**(gentle reminder)。用户点击后,DiskOUT 会先关闭状态菜单并启动 Sparkle 检查,然后在检查中、更新提示以及无更新/错误模态窗口阶段,以有限次数重新请求前台显示。EdDSA(Ed25519) + Apple 代码签名双重验证。appcast 托管在 GitHub Pages,DMG 托管在 GitHub Releases — 免费运营 |
-| **按盘自动推出排除** | 菜单底部*"自动推出排除的磁盘"* submenu 中按盘切换。基于 Volume UUID (即使线缆插槽改变也保持)。仅影响自动路径,显式推出不受影响。 |
+| **按盘自动推出排除** | 在设置 → 磁盘中选择要排除的卷。 基于 Volume UUID (即使线缆插槽改变也保持)。仅影响自动路径,显式推出不受影响。 |
 | **Time Machine 自动保护** | 自动识别 TM 备份盘 (`Backups.backupdb` / `.com.apple.timemachine.donotpresent` 检查) → 首次出现时从自动推出中排除 + 1 次通知。菜单中显示时钟图标 + Time Machine 徽章 (macOS 14+,13 为括号标记) |
-| **外置库应用处理** | 设置 → 推出行为开关 (default OFF)。开启后，会在自动 sleep/display sleep 推出或 **“推出并睡眠”**前正常退出 Music / Photos，以释放外置库 lock。仅在 wake 后于后台重新启动已接受退出的应用一次；重叠的 sleep 事件不会丢失重启记录 |
+| **外置库应用处理** | 设置 → 磁盘开关 (default OFF)。开启后，会在自动 sleep/display sleep 推出或 **“推出并睡眠”**前正常退出 Music / Photos，以释放外置库 lock。仅在 wake 后于后台重新启动已接受退出的应用一次；重叠的 sleep 事件不会丢失重启记录 |
 
 </details>
 
@@ -225,7 +225,7 @@ DiskOUT 的自动 (睡眠) 推出会先尝试正常 unmount,通常不会触发�
 diskOUT/
 ├── AppDelegate.swift            # 主逻辑 (diskutil 执行、菜单缓存、sleep/wake 处理)
 ├── LanguageRuntime.swift        # 语言协商、存储值验证和安全重启策略
-├── Localizable.xcstrings        # ko + en + ja + zh-Hans 翻译 (Xcode String Catalog,248 个 key)
+├── Localizable.xcstrings        # ko + en + ja + zh-Hans 翻译 (Xcode String Catalog,254 个 key)
 ├── main.swift                   # 显式 entry point (NSApp.run)
 ├── Info.plist                   # bundle metadata (xcodegen 自动生成)
 ├── DiskOUT.entitlements         # 空 plist。防止 project.yml 中 entitlements 明确指定的陷阱

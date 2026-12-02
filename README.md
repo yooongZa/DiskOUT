@@ -177,27 +177,27 @@ DiskOUT 의 자동(잠자기) 추출은 정상 unmount 단계를 먼저 시도�
 | **추출하고 잠자기** | 메뉴 항목. 물리 디스크별 DA Whole normal을 병렬 실행하고, **강제 마운트 해제 허용**이 켜져 있으며 busy 또는 2초 동안 clean callback이 없으면 `Whole|Force`를 1회 시도. 10초 안에 모두 clean 성공해야 `pmset sleepnow`를 실행. clean 추출 대상은 실제 wake에서 동일 물리 미디어일 때 재마운트 |
 | 전역 단축키 (추출) | 기본 <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> (한/영 IME 무관, 물리 키 코드 비교). 환경설정에서 E 기반 preset(프리셋) 변경 가능 |
 | 전역 단축키 (마운트) | 기본 <kbd>⌃</kbd><kbd>⌘</kbd><kbd>E</kbd> — 마운트 안 된 외장 일괄 마운트. 환경설정에서 변경 가능 |
-| 우클릭 = 모두 추출 | 메뉴바 아이콘 우클릭 또는 ctrl+좌클릭. 환경설정 → Eject Behavior 에서 끄면 우클릭이 메뉴를 띄움 (실수 추출 방지 opt-out) |
+| 우클릭 = 모두 추출 | 메뉴바 아이콘 우클릭 또는 ctrl+좌클릭. 환경설정 → 디스크 에서 끄면 우클릭이 메뉴를 띄움 (실수 추출 방지 opt-out) |
 | **마운트 안 된 외장 마운트** | 메뉴에 "마운트 안 된 외장" 섹션 자동 노출 (후보 있을 때만). 클릭 = 마운트, <kbd>⌘</kbd>+클릭 = 마운트 + Finder 열기 |
 | **마운트/미마운트 상태 정합성** | Disk Arbitration에서 마운트된 드라이브와 마운트 해제된 드라이브를 함께 확인합니다. 앱 시작 직후 목록이 준비되기 전에는 `diskutil list -plist external`로 조회합니다. |
 | **디스크 종류 아이콘** | `diskutil info -plist` 의 SD card 신호가 확인되면 `sdcard` 아이콘, 그 외 외장은 `externaldrive` 계열 아이콘 사용 |
-| **시스템 잠자기 시** 자동 추출 | 환경설정 → 추출 동작에서 설정. idle sleep·Apple 메뉴/전원키·active/unknown 판정 모두 whole-disk DA normal unmount를 시도. 원인 판별은 Force 정책만 결정 |
-| **화면 꺼질 때도 자동 추출** (옵션) | 환경설정 → 추출 동작에서 설정, default OFF. `pmset sleep=0` (자동 sleep 끈) 환경의 도킹 분리 사고 방지. whole-disk DA normal unmount만 시도하고 화면이 켜지면 성공한 디스크를 재마운트 |
+| **시스템 잠자기 시** 자동 추출 | 환경설정 → 디스크에서 설정. idle sleep·Apple 메뉴/전원키·active/unknown 판정 모두 whole-disk DA normal unmount를 시도. 원인 판별은 Force 정책만 결정 |
+| **화면 꺼질 때도 자동 추출** (옵션) | 환경설정 → 디스크에서 설정, default OFF. `pmset sleep=0` (자동 sleep 끈) 환경의 도킹 분리 사고 방지. whole-disk DA normal unmount만 시도하고 화면이 켜지면 성공한 디스크를 재마운트 |
 | **wake / 화면 켜질 때 재마운트** | DiskOUT이 clean 추출한 정확한 동일 물리 디스크만 재마운트. enumerate(열거) 안 되면 사용자가 분리한 것으로 보고 silent |
 | **DMG / sparseimage 제외** | 마운트된 이미지는 `hdiutil info -plist` 1초 timeout + `diskutil info` fallback, unmounted 후보는 `BusProtocol == "Disk Image"` 로 제외 |
 | 추출 경로 | 수동·lid·idle·display·forced sleep·“추출하고 잠자기” 등 DiskOUT이 실행하는 모든 추출은 DA `Whole` normal로 시작. 정책과 **강제 마운트 해제 허용**이 모두 허용한 경로는 busy 또는 2초 clean 무응답 시 `Whole|Force`를 물리 디스크·회차당 최대 1회 제출. 물리 분리·unknown error 뒤에는 Force하지 않음 |
 | 결과 알림 | **무음** banner + 메뉴바 아이콘 ✓/!/✗ (circle 계열 심볼로 통일). 부재 중 발생하거나 negative 결과 (실패·재마운트 실패·sleep 추출 실패) 만 **알림 센터에 보관**, 본인 trigger + 성공은 banner 만 잠깐 표시 |
 | 병렬 추출 | `DispatchGroup` 으로 N개 드라이브 동시 추출 |
 | **로그인 시 자동 실행** | 환경설정 → General에서 설정. `SMAppService.mainApp` 사용. `.requiresApproval`이면 혼합 상태와 “로그인 항목 허용 필요” 라벨을 표시하고 시스템 설정으로 안내 |
-| **환경설정 창** | <kbd>⌘</kbd><kbd>,</kbd> 또는 메뉴의 “환경설정…”. 시스템 설정식 **툴바 페인 6개** — General(로그인·언어·오류 보고) / Eject Behavior(잠자기·화면 꺼짐·Music/Photos·강제 마운트 해제·우클릭) / Notifications / Hotkeys / Characters(구매·복원·상태) / About(버전·업데이트·링크). 페인별 높이 자동 전환, 비자명 옵션마다 설명 줄 |
+| **환경설정 창** | <kbd>⌘</kbd><kbd>,</kbd> 또는 메뉴의 “환경설정…”. 설정 창은 일반(실행·언어·알림·진단), 디스크(자동 추출·제외 디스크·단축키), 캐릭터, 정보 네 탭으로 구성한다. |
 | **단축키 충돌 자동 정정** | 추출 / 마운트 / 추출하고 잠자기 단축키가 같은 preset 으로 저장되면 충돌 감지 + 다른 preset 으로 자동 이동 + alert |
 | **단축키·권한 안내** | 전역 단축키는 손쉬운 사용 권한 없이 동작합니다. 등록 충돌은 메뉴에서 안내하며, 알림 권한이 차단된 경우 시스템 설정으로 이동할 수 있습니다 |
 | **알림 세부 제어** | 전체 알림, 성공 알림, 실패 알림을 각각 토글. 기본은 모두 ON. macOS 시스템 설정에서 알림이 차단됐으면 상태를 표시하고 해당 설정을 바로 열 수 있음 |
-| **다국어 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 248개 키. 시스템 선호 언어 목록 전체에서 첫 지원 언어를 자동 선택하고, 모두 미지원이면 영어로 fallback. 환경설정 General → Language에서 시스템 따라가기 또는 명시 언어 선택 가능 |
+| **다국어 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 254개 키. 시스템 선호 언어 목록 전체에서 첫 지원 언어를 자동 선택하고, 모두 미지원이면 영어로 fallback. 환경설정 General → Language에서 시스템 따라가기 또는 명시 언어 선택 가능 |
 | **자동 업데이트 (Sparkle 2)** | 24시간 주기로 백그라운드 체크. 새 버전 발견 시 다이얼로그 안 띄우고 **메뉴바 아이콘에 작은 systemRed `●` + 메뉴 안 "X.Y.Z 업데이트…" 항목 (같은 빨간 점 prefix)** 으로만 표시 (gentle reminder). 사용자가 클릭하면 상태 메뉴를 닫은 뒤 Sparkle 확인을 시작하고, 확인 중·업데이트 안내·업데이트 없음/오류 modal 단계에서 전면 표시를 제한된 횟수로 다시 요청. EdDSA(Ed25519) + Apple Code Signing 이중 검증. appcast 호스팅은 GitHub Pages, DMG 호스팅은 GitHub Releases — 무료 운영 |
-| **Per-disk 자동 추출 제외** | 메뉴 하단 *"자동 추출 제외 디스크"* submenu 에서 디스크별 토글. Volume UUID 기반 (케이블 슬롯 바뀌어도 유지). 자동 path 만 영향, 명시적 추출은 그대로. |
+| **Per-disk 자동 추출 제외** | 설정 → 디스크에서 자동 추출을 제외할 볼륨을 고른다. Volume UUID 기반 (케이블 슬롯 바뀌어도 유지). 자동 path 만 영향, 명시적 추출은 그대로. |
 | **Time Machine 자동 보호** | TM 백업 디스크 자동 식별 (`Backups.backupdb` / `.com.apple.timemachine.donotpresent` 검사) → 첫 등장 시 자동 추출에서 제외 + 1회 알림. 메뉴에 시계 아이콘 + Time Machine badge(배지) 표기 (macOS 14+, 13은 괄호) |
-| **외장 라이브러리 앱 처리** | 환경설정 → Eject Behavior 토글 (default OFF). ON이면 자동 sleep/display sleep 또는 **“추출하고 잠자기”** 직전에 Music / Photos를 정상 종료해 외장 라이브러리 lock을 풀고, wake 후 종료했던 앱만 백그라운드에서 한 번 재실행. 겹친 sleep 이벤트도 재실행 기록을 잃지 않음 |
+| **외장 라이브러리 앱 처리** | 환경설정 → 디스크 토글 (default OFF). ON이면 자동 sleep/display sleep 또는 **“추출하고 잠자기”** 직전에 Music / Photos를 정상 종료해 외장 라이브러리 lock을 풀고, wake 후 종료했던 앱만 백그라운드에서 한 번 재실행. 겹친 sleep 이벤트도 재실행 기록을 잃지 않음 |
 
 </details>
 
@@ -229,7 +229,7 @@ diskOUT/
 ├── PremiumAccessPolicy.swift    # fail-closed entitlement 검증 정책
 ├── StatusCharacterAnimator.swift # 0~12 메뉴바 character animation
 ├── StatusItemPresentation.swift # 무료/Premium 표시와 Preview build 경계
-├── Localizable.xcstrings        # ko + en + ja + zh-Hans 번역 (Xcode String Catalog, 248 키)
+├── Localizable.xcstrings        # ko + en + ja + zh-Hans 번역 (Xcode String Catalog, 254 키)
 ├── main.swift                   # 명시적 entry point (NSApp.run)
 ├── Info.plist                   # bundle metadata (xcodegen 자동 생성)
 ├── DiskOUT.entitlements         # 빈 plist. project.yml 의 entitlements 명시 함정 방지용

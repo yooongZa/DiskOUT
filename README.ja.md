@@ -177,27 +177,27 @@ DiskOUT の自動(スリープ)取り出しは正常 unmount 段階を先に試�
 | **取り出してスリープ** | 物理ディスクごとにDA Whole normalを並列実行し、**強制アンマウントを許可**がONでbusyまたは2秒間clean callbackがなければ`Whole|Force`を1回。10秒以内に全てclean成功した場合だけ`pmset sleepnow`を実行し、同一物理メディアを実際のwakeで再マウント |
 | グローバルホットキー (取り出し) | デフォルト <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> (日 / 英 IME 無関係、物理キーコード比較)。環境設定で E ベースの preset(プリセット) 変更可能 |
 | グローバルホットキー (マウント) | デフォルト <kbd>⌃</kbd><kbd>⌘</kbd><kbd>E</kbd> — マウントされていない外付けを一括マウント。環境設定で変更可能 |
-| 右クリック = 全て取り出し | メニューバーアイコン右クリックまたは ctrl+左クリック。環境設定 → Eject Behavior で OFF にすると右クリックがメニューを開く (誤取り出し防止 opt-out) |
+| 右クリック = 全て取り出し | メニューバーアイコン右クリックまたは ctrl+左クリック。環境設定 → ディスク で OFF にすると右クリックがメニューを開く (誤取り出し防止 opt-out) |
 | **マウントされていない外付けのマウント** | メニューに「マウントされていない外付け」セクション自動表示 (候補がある時のみ)。クリック = マウント、<kbd>⌘</kbd>+クリック = マウント + Finder で開く |
 | **マウント / 未マウント状態の整合性** | Disk Arbitration からマウント済みと未マウントのドライブを取得します。起動直後で一覧の準備ができていない場合は、`diskutil list -plist external` で取得します。 |
 | **ディスク種類アイコン** | `diskutil info -plist` の SD card 信号が確認されれば `sdcard` アイコン、その他外付けは `externaldrive` 系アイコンを使用 |
-| **システムスリープ時**の自動取り出し | 設定 → 取り出しの動作で設定。idle sleep、Appleメニュー/電源キー、active/unknown判定のすべてでwhole-disk DA normalを試行。原因判定はForce policyだけを決定 |
-| **画面が消える時も自動取り出し** (オプション) | 設定 → 取り出しの動作で設定、default OFF。`pmset sleep=0` 環境向け。whole-disk DA normal のみで、成功したディスクは画面復帰時に再マウント |
+| **システムスリープ時**の自動取り出し | 設定 → ディスクで設定。idle sleep、Appleメニュー/電源キー、active/unknown判定のすべてでwhole-disk DA normalを試行。原因判定はForce policyだけを決定 |
+| **画面が消える時も自動取り出し** (オプション) | 設定 → ディスクで設定、default OFF。`pmset sleep=0` 環境向け。whole-disk DA normal のみで、成功したディスクは画面復帰時に再マウント |
 | **wake / 画面オン時再マウント** | DiskOUTがcleanに取り出した正確に同一の物理ディスクだけ再マウント。enumerate(列挙) されなければユーザーが分離したと見なして silent |
 | **DMG / sparseimage 除外** | マウント済みイメージは `hdiutil info -plist` 1 秒 timeout + `diskutil info` fallback、unmounted 候補は `BusProtocol == "Disk Image"` で除外 |
 | 取り出しパス | 手動・lid・idle・display・forced sleep・「取り出してスリープ」を含むDiskOUTの全取り出しはDA Whole normalから開始。policyと設定が許可する経路はbusyまたは2秒のclean無応答で物理ディスク・episodeごとにWhole Forceを最大1回。切断・unknown errorではForceしない |
 | 結果通知 | **無音** バナー + メニューバーアイコン ✓ / ! / ✗ (circle 系シンボルに統一)。不在中発生または negative 結果 (失敗 · 再マウント失敗 · sleep 取り出し失敗) のみ**通知センターに保管**、本人 trigger + 成功はバナーのみ短時間表示 |
 | 並列取り出し | `DispatchGroup` で N 個のドライブを同時取り出し |
 | **ログイン時自動起動** | 設定 → 一般で設定。`SMAppService.mainApp` を使用し、`.requiresApproval` は混合状態と「承認が必要」ラベルで表示してシステム設定へ案内 |
-| **環境設定ウィンドウ** | <kbd>⌘</kbd><kbd>,</kbd> またはメニューの「設定…」。システム設定式の**ツールバー 6 ペイン** — 一般 (ログイン · 言語 · エラー報告) / 取り出しの動作 (sleep · display sleep · Music/Photos · 強制アンマウント · 右クリック) / 通知 / ホットキー / Characters (購入 · 復元 · 状態) / About (バージョン · アップデート · リンク)。ペインごとに高さを自動調整し、分かりにくいオプションには説明行を表示 |
+| **環境設定ウィンドウ** | <kbd>⌘</kbd><kbd>,</kbd> またはメニューの「設定…」。「一般」（起動・言語・通知・診断）、「ディスク」（自動取り出し・除外・ショートカット）、「キャラクター」、「情報」の4つのタブで設定できます。 |
 | **ショートカット衝突自動修正** | 取り出し / マウント / 取り出してスリープのショートカットが同じ preset で保存されると衝突検出 + 別 preset に自動移動 + alert |
 | **ショートカット・権限の案内** | グローバルショートカットはアクセシビリティ権限なしで動作します。登録の競合をメニューで案内し、通知が許可されていない場合はシステム設定に移動できます |
 | **通知の詳細制御** | 全体通知、成功通知、失敗通知を個別に設定。デフォルトは全て ON。macOSのシステム設定で通知が許可されていない場合は状態を表示し、該当設定を直接開ける |
-| **多言語 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 248 個のキー。システムの優先言語リスト全体から最初の対応言語を選び、該当がない場合のみ英語にフォールバック。設定 → 一般 → Language でシステム設定または明示言語を選択可能 |
+| **多言語 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 254 個のキー。システムの優先言語リスト全体から最初の対応言語を選び、該当がない場合のみ英語にフォールバック。設定 → 一般 → Language でシステム設定または明示言語を選択可能 |
 | **自動アップデート (Sparkle 2)** | 24 時間周期でバックグラウンドチェック。新バージョン発見時にダイアログを出さず**メニューバーアイコンに小さな systemRed `●` + メニュー内「X.Y.Z にアップデート…」項目 (同じ赤い点 prefix)** だけで表示 (gentle reminder)。ユーザーがクリックすると、状態メニューを閉じてから Sparkle の確認を開始し、確認中・アップデート案内・アップデートなし／エラーのモーダル各段階で、前面表示を限られた回数だけ再要求。EdDSA(Ed25519) + Apple Code Signing の二重検証。appcast ホスティングは GitHub Pages、DMG ホスティングは GitHub Releases — 無料運用 |
-| **ディスク別自動取り出し除外** | メニュー下部の*「自動取り出しから除外されたディスク」* submenu でディスク別トグル。Volume UUID 基準 (ケーブルスロットが変わっても維持)。自動 path だけ影響、明示的取り出しはそのまま。 |
+| **ディスク別自動取り出し除外** | 設定 → ディスクで除外するボリュームを選びます。 Volume UUID 基準 (ケーブルスロットが変わっても維持)。自動 path だけ影響、明示的取り出しはそのまま。 |
 | **Time Machine 自動保護** | TM バックアップディスクを自動識別 (`Backups.backupdb` / `.com.apple.timemachine.donotpresent` 検査) → 初回登場時に自動取り出しから除外 + 1 回通知。メニューに時計アイコン + Time Machine バッジ表記 (macOS 14+、13 は括弧) |
-| **外付けライブラリアプリ処理** | 設定 → 取り出しの動作のトグル (default OFF)。ON なら自動 sleep/display sleep の取り出し、または **「取り出してスリープ」**の直前に Music / Photos を正常終了して外付けライブラリの lock を解除。終了を受け入れたアプリだけを wake 後にバックグラウンドで1回再起動し、重複する sleep イベントでも再起動記録を失わない |
+| **外付けライブラリアプリ処理** | 設定 → ディスクのトグル (default OFF)。ON なら自動 sleep/display sleep の取り出し、または **「取り出してスリープ」**の直前に Music / Photos を正常終了して外付けライブラリの lock を解除。終了を受け入れたアプリだけを wake 後にバックグラウンドで1回再起動し、重複する sleep イベントでも再起動記録を失わない |
 
 </details>
 
@@ -225,7 +225,7 @@ DiskOUT の自動(スリープ)取り出しは正常 unmount 段階を先に試�
 diskOUT/
 ├── AppDelegate.swift            # メインロジック (diskutil 実行、メニューキャッシュ、sleep/wake 処理)
 ├── LanguageRuntime.swift        # 言語ネゴシエーション・保存値検証・安全な再起動ポリシー
-├── Localizable.xcstrings        # ko + en + ja + zh-Hans 翻訳 (Xcode String Catalog、248 キー)
+├── Localizable.xcstrings        # ko + en + ja + zh-Hans 翻訳 (Xcode String Catalog、254 キー)
 ├── main.swift                   # 明示的 entry point (NSApp.run)
 ├── Info.plist                   # bundle metadata (xcodegen 自動生成)
 ├── DiskOUT.entitlements         # 空の plist。project.yml の entitlements 明示でハマるのを防止
