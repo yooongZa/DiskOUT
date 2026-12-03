@@ -44,6 +44,7 @@
 		A490F5EA29939E4E9E7BEF4D /* HalloweenBicycleRest.png in Resources */ = {isa = PBXBuildFile; fileRef = 80CEA68DC9D657D501C0DEA2 /* HalloweenBicycleRest.png */; };
 		AE82DCA47B799CDB7613A861 /* StatusCharacterAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7A7EF53AE7C1F21EAA6538D /* StatusCharacterAnimator.swift */; };
 		B8495B1DF983164C0F91DA65 /* BasicBicycle.png in Resources */ = {isa = PBXBuildFile; fileRef = 74A0011A5FA68393C540806C /* BasicBicycle.png */; };
+		BE838BB44090C09EE2604F61 /* MountedDriveMenuRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E1DD6532547840663F8F880 /* MountedDriveMenuRow.swift */; };
 		D0C0B4A17F330B090FB4D540 /* PremiumAccessPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61E4AF25EAFBC50EE5F0265D /* PremiumAccessPolicy.swift */; };
 		D6591525BAC17B6A19B4FD58 /* AppLifecycleTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7FF054619500FCB5908BC57 /* AppLifecycleTelemetry.swift */; };
 		D661259592528392DE2ED874 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EDE56AD31EB4310C52F205F /* AppDelegate.swift */; };
@@ -73,6 +74,7 @@
 		62EC0337B0CBCDEAC755A4BE /* StatusItemPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusItemPresentation.swift; sourceTree = "<group>"; };
 		67A3A704BE87C9899BB6D10F /* DiskOUT.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DiskOUT.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		680C2D80DA79AE9152FE92E7 /* HalloweenWeb.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = HalloweenWeb.png; sourceTree = "<group>"; };
+		6E1DD6532547840663F8F880 /* MountedDriveMenuRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MountedDriveMenuRow.swift; sourceTree = "<group>"; };
 		6EC0B7318D0615479CF2EFB9 /* PaddleBilling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaddleBilling.swift; sourceTree = "<group>"; };
 		712762B0E8BD7EDF8181869A /* HalloweenHound.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = HalloweenHound.png; sourceTree = "<group>"; };
 		71C8A3D5233C17DB3F69005C /* CharacterSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterSettingsView.swift; sourceTree = "<group>"; };
@@ -162,6 +164,7 @@
 				41E6237D05464B7B78D4D542 /* Localizable.xcstrings */,
 				44CDE422E8407721E3B40C1C /* main.swift */,
 				5C3CA000CEBE16AA084A992B /* ManualDiskOperationPolicy.swift */,
+				6E1DD6532547840663F8F880 /* MountedDriveMenuRow.swift */,
 				6EC0B7318D0615479CF2EFB9 /* PaddleBilling.swift */,
 				D90489C221196E31CB10F915 /* PowerSleepAckCoordinator.swift */,
 				61E4AF25EAFBC50EE5F0265D /* PremiumAccessPolicy.swift */,
@@ -294,6 +297,7 @@
 				010F8CCF105712AFC3055741 /* GlobalHotkeyController.swift in Sources */,
 				DD2C307722C246EC48C6AFDF /* LanguageRuntime.swift in Sources */,
 				14FB696952E949DD55F9C136 /* ManualDiskOperationPolicy.swift in Sources */,
+				BE838BB44090C09EE2604F61 /* MountedDriveMenuRow.swift in Sources */,
 				61FD966FCFA11BFD3B66FA13 /* PaddleBilling.swift in Sources */,
 				9B31B3BE9E40AC2A49EC4F1C /* PowerSleepAckCoordinator.swift in Sources */,
 				D0C0B4A17F330B090FB4D540 /* PremiumAccessPolicy.swift in Sources */,
@@ -345,7 +349,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 41;
+				CURRENT_PROJECT_VERSION = 42;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 495S4FVMCB;
 				DISKOUT_CHRISTMAS_PRICE_ID = pri_01m8tn2yktaj8p3w8khmj1qge9;
@@ -367,7 +371,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 0.6.13;
+				MARKETING_VERSION = 0.6.14;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -414,7 +418,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 41;
+				CURRENT_PROJECT_VERSION = 42;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 495S4FVMCB;
 				DISKOUT_CHRISTMAS_PRICE_ID = pri_01m8tn2yktaj8p3w8khmj1qge9;
@@ -430,7 +434,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 0.6.13;
+				MARKETING_VERSION = 0.6.14;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

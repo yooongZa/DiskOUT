@@ -82,7 +82,7 @@ private func shortcutsAndClicks(_ input: inout HistoryInput) {
             let canOpen = input.bit()
             DriveMenuActionExecutor.perform(action: action, openInFinder: { opened += 1; return canOpen },
                                             eject: { ejected += 1 }, notifyOpenFailure: { errors += 1 })
-            let wantsEject = (click == .primary && mask == 1) || (click == .secondary && mask == 0)
+            let wantsEject = (click == .primary && mask == 4) || (click == .secondary && [0, 4].contains(mask))
             input.require(ejected == (wantsEject ? 1 : 0) && opened == (wantsEject ? 0 : 1)
                           && errors == (!wantsEject && !canOpen ? 1 : 0), "drive click=\(click) modifiers=\(mask)")
         }

@@ -91,6 +91,15 @@ private enum HistoryCacheFixture {
     static var mounted = MountedExternalDrives(drives: [], mountedWholeDiskBSDs: [])
     static let started = DispatchSemaphore(value: 0)
     static let continueLoad = DispatchSemaphore(value: 0)
+    static func transportInfo(for bsd: String) -> [String: Any]? {
+        switch bsd {
+        case "disk99980": return ["BusProtocol": "Disk Image"]
+        case "disk99981": return ["BusProtocol": "Virtual Interface"]
+        case "disk99982": return nil
+        default: return ["BusProtocol": "USB", "VirtualOrPhysical": "Virtual"]
+        }
+    }
+
     static func diskList() -> DiskUtilExternalList? {
         if let fallbackList { return fallbackList }
         started.signal()
@@ -365,6 +374,15 @@ extension AppDelegate {
                 }
             }
         }
+        // The same volume name is valid on a physical SSD. Filter by transport on first launch.
+        let name = "iOS 27.2 Simulator"
+        HistoryCacheFixture.daInventory = nil
+        HistoryCacheFixture.fallbackList = DiskUtilExternalList(entries: (99980...99983).map {
+            ["DeviceIdentifier": "disk\($0)", "APFSVolumes": [["VolumeName": name]]]
+        })
+        let coldRows = DiskMenuSnapshot.load().unmounted
+        verifyHistory(coldRows.map(\.bsdName) == ["disk99983"] && coldRows.first?.displayName == name,
+                      "cold inventory exposes only the USB-backed APFS volume")
         HistoryCacheFixture.daInventory = nil
         HistoryCacheFixture.fallbackList = nil
         HistoryCacheFixture.mounted = MountedExternalDrives(drives: [], mountedWholeDiskBSDs: [])
@@ -431,16 +449,13 @@ extension AppDelegate {
             verifyHistory(payloads.count == count && drives.allSatisfy { drive in
                 payloads.contains { $0.url == drive.url && $0.displayName == drive.name }
             }, "menu actions must retain exact names and paths count=\(count)")
-            let expectedHint = driveUsageHintMenuItem().attributedTitle!.string
-            let hints = menu.items.filter { $0.attributedTitle?.string == expectedHint }
-            verifyHistory(hints.count == (count == 0 ? 0 : 1), "usage hint count for \(count) drives")
-            if let hint = hints.first {
-                for line in expectedHint.components(separatedBy: "\n") {
-                    let width = (line as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width
-                    verifyHistory(width <= menu.size.width && hint.action == nil, "menu hint does not fit \(line)")
-                }
-            }
+            let rows = menu.items.filter { $0.view is MountedDriveMenuRow }
+            verifyHistory(rows.count == count && rows.allSatisfy { !$0.title.contains("\n") },
+                          "one compact row per mounted drive")
+            verifyHistory(!menu.items.contains { $0.action == #selector(checkForUpdatesFromMenu(_:)) },
+                          "manual update check belongs in Settings")
         }
+        verifyMountedDriveGestures()
         for symbol in ["checkmark.circle.fill", "exclamationmark.circle.fill", "xmark.circle.fill"] {
             flashIcon(symbol: "circle.dashed", duration: 0)
             setPersistentIcon(symbol: symbol)
@@ -452,6 +467,84 @@ extension AppDelegate {
             verifyHistory(drained && lastResultSymbol == symbol && !isTransientStatusIconVisible, "late flash erased \(symbol)")
         }
     }
+    /// Send window-local events through AppKit's menu tracking loop. Finder and
+    /// Disk Arbitration calls terminate at the fixture boundaries in this executable.
+    private func verifyMountedDriveGestures() {
+        let anchor = NSWindow(contentRect: NSRect(x: 120, y: 160, width: 20, height: 20),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let name = "QA SSD"
+        let url = URL(fileURLWithPath: "/Volumes/QA-gesture")
+        let drive = ExternalDrive(name: name, url: url, kind: .disk, volumeUUID: nil, isTimeMachine: false)
+        let original = ManualDiskIdentity(session: diskIdentitySession, wholeDiskBSD: "disk99991",
+                                          generation: 700, mediaRegistryEntryID: 71)
+        let key = SleepUnmountGroupKey.physicalDisk(bsd: original.wholeDiskBSD, generation: 700, mediaRegistryEntryID: 71)
+        HistoryDiskFixture.identity = original
+        HistoryDiskFixture.changeAt = 0
+        HistoryDiskFixture.writing = false
+        HistoryDiskFixture.inventory = .init(volumes: [.init(drive: drive, identity: .init(
+            wholeDiskBSD: original.wholeDiskBSD, generation: 700, mediaRegistryEntryID: 71), isEjectTarget: true)], revision: 1)
+        for gesture in ["click", "command", "right", "control", "button", "dragAcross", "replaced", "keyboard", "axOpen", "axEject"] {
+            HistoryDiskFixture.reads = 0
+            HistoryDiskFixture.changeAt = 0
+            HistoryDiskFixture.submitted.removeAll()
+            HistoryMountFixture.opened.removeAll()
+            let menu = NSMenu()
+            populateMenu(menu, snapshot: .init(drives: [drive], unmounted: [], createdAt: Date(), refreshError: nil), isRefreshing: false)
+            let item = menu.items.first { $0.view is MountedDriveMenuRow }!
+            let row = item.view as! MountedDriveMenuRow
+            if gesture == "replaced" { HistoryDiskFixture.changeAt = HistoryDiskFixture.reads + 1 }
+
+            let send = Timer(timeInterval: 0.03, repeats: false) { _ in
+                guard let window = row.window else { return }
+                row.layoutSubtreeIfNeeded()
+                let buttons = row.subviews.compactMap { $0 as? NSButton }
+                verifyHistory(buttons.count == 2 && buttons.allSatisfy { $0.accessibilityLabel()?.contains(name) == true },
+                              "accessible drive and eject controls")
+                if gesture == "axOpen" || gesture == "axEject" {
+                    _ = buttons[gesture == "axOpen" ? 0 : 1].accessibilityPerformPress()
+                    return
+                }
+                if gesture == "keyboard" {
+                    // The popup is positioned on this row. Return activates the selection.
+                    verifyHistory(menu.highlightedItem === item, "keyboard focus starts on the test drive")
+                    let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                        isARepeat: false, keyCode: 36)!
+                    NSApp.postEvent(key, atStart: false)
+                    return
+                }
+                let x = gesture == "button" ? buttons[1].frame.midX : buttons[0].frame.midX
+                let types: [NSEvent.EventType] = gesture == "right" || gesture == "replaced"
+                    ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
+                let flags: NSEvent.ModifierFlags = gesture == "control" ? .control : (gesture == "command" ? .command : [])
+                for type in types {
+                    let releaseX = gesture == "dragAcross" && type == .leftMouseUp ? buttons[1].frame.midX : x
+                    let point = row.convert(NSPoint(x: releaseX, y: row.bounds.midY), to: nil)
+                    let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags,
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 1, clickCount: 1, pressure: 0)!
+                    NSApp.postEvent(event, atStart: false)
+                }
+            }
+            let timeout = Timer(timeInterval: 1.5, repeats: false) { _ in menu.cancelTracking() }
+            for timer in [send, timeout] { RunLoop.main.add(timer, forMode: .eventTracking) }
+            menu.popUp(positioning: item, at: NSPoint(x: 10, y: 10), in: anchor.contentView)
+            send.invalidate()
+            timeout.invalidate()
+            var menuActionDelivered = false
+            DispatchQueue.main.async { menuActionDelivered = true }
+            let deadline = Date().addingTimeInterval(3)
+            while (!menuActionDelivered || manualDiskCommands.isBusy) && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            }
+            let shouldOpen = ["click", "command", "keyboard", "axOpen"].contains(gesture)
+            verifyHistory(HistoryMountFixture.opened == (shouldOpen ? [url.path] : []), "Finder target for \(gesture)")
+            verifyHistory(HistoryDiskFixture.submitted == (shouldOpen || ["replaced", "dragAcross"].contains(gesture) ? [] : [key]),
+                          "single-disk eject for \(gesture), got \(HistoryDiskFixture.submitted)")
+        }
+    }
+
 }
 
 @main
@@ -543,6 +636,6 @@ private enum HistoricalAppQA {
             verifyHistory(result.timedOut && !result.success, "timeout incorrectly succeeded")
         }
         try verifyInheritedPipes()
-        print("HistoricalAppIntegration: PASS (45 retries, 16 Finder scenarios, cache invalidation, menu, update focus, inventory, process I/O)")
+        print("HistoricalAppIntegration: PASS (45 retries, 16 Finder scenarios, 10 mounted-drive menu gestures, cache invalidation, update focus, inventory, process I/O)")
     }
 }

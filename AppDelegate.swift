@@ -81,13 +81,15 @@ private enum UserInitiatedUpdateCheckState: Equatable {
     case presenting
 }
 
-/// attributedTitle(속성 제목)은 NSMenuItem.title 자체도 용량을 포함한 시각 문자열로 바꾼다.
-/// 동작·알림에는 원래 드라이브 이름과 URL을 별도로 보존한다.
+/// Bind eject to the device that was displayed when the menu opened.
 private final class DriveMenuItemPayload: NSObject {
     let url: URL
     let displayName: String
 
-    init(url: URL, displayName: String) {
+    let identity: ManualDiskIdentity?
+
+    init(url: URL, displayName: String, identity: ManualDiskIdentity?) {
+        self.identity = identity
         self.url = url
         self.displayName = displayName
     }
@@ -1157,6 +1159,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     // MARK: - Menu
 
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        for case let row as MountedDriveMenuRow in menu.items.compactMap(\.view) {
+            row.needsDisplay = true
+        }
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
         // 권한 상태 background refresh — 결과는 다음번 메뉴 열 때 반영.
         if SettingsStore.notificationsEnabled {
@@ -1197,26 +1205,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         LoginItem.openSystemSettings()
     }
 
-    /// 볼륨의 여유 용량/사용률을 "X free · NN% used" 로 포맷. 값이 없으면 nil.
-    /// 전체 용량은 생략 — 여유량+사용률이면 충분하고, "free of 1 TB (77% used)" 식 괄호 중첩이
-    /// 메뉴를 텍스트 과밀하게 만든다 (UI 컨벤션: 메타데이터 괄호 금지).
-    /// `drive.url`(마운트 포인트) 에서 `URLResourceValues` 로 조회 — 프로세스 스폰 없음.
-    /// 메뉴 열 때만 호출되므로 동기 조회 비용 무시 가능 (로컬 외장 디스크 대상).
-    private func capacityDetail(forVolumeURL url: URL) -> String? {
+    private func capacityDetail(forVolumeURL url: URL) -> (free: String, usage: String?)? {
         let keys: Set<URLResourceKey> = [.volumeTotalCapacityKey, .volumeAvailableCapacityKey]
         guard let values = try? url.resourceValues(forKeys: keys),
-              let total = values.volumeTotalCapacity, total > 0
-        else { return nil }
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        guard let available = values.volumeAvailableCapacity else {
-            return formatter.string(fromByteCount: Int64(total))
-        }
-        let freeStr = formatter.string(fromByteCount: Int64(available))
-        // 사용률 % — 디스크가 얼마나 찼는지 (df 의 Capacity 열과 같은 관점). 0...100 클램프.
-        let usedPct = max(0, min(100, Int((Double(total - available) / Double(total) * 100).rounded())))
-        let pctStr = "\(usedPct)%"   // 미리 % 붙여 String 으로 — 포맷 문자열에 리터럴 % 없게.
-        return String(localized: "\(freeStr) free · \(pctStr) used")
+              let available = values.volumeAvailableCapacity else { return nil }
+        let freeStr = ByteCountFormatter.string(fromByteCount: Int64(available), countStyle: .file)
+        let free = String(localized: "\(freeStr) free")
+        guard let total = values.volumeTotalCapacity, total > 0 else { return (free, nil) }
+        let used = max(0, min(100, Int((Double(total - available) / Double(total) * 100).rounded())))
+        let percent = "\(used)%"
+        return (free, String(localized: "\(freeStr) free · \(percent) used"))
     }
 
     /// 읽기/쓰기 활동에 따른 "분리 금지" tooltip 문구. 둘 다 없으면 nil.
@@ -1230,7 +1228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
     }
 
-    /// 활동/업데이트 표시용 작은 색점(" ●"). driveMenuPrimaryTitle / applyCountTitle 공용 헬퍼.
+    /// 활동/업데이트 표시용 작은 색점(" ●"). 메뉴바 아이콘에 사용한다.
     /// baselineOffset 으로 본문 텍스트의 광학 중심에 맞춘다 (베이스라인에 그대로 두면 점이 처져 보임).
     private func activityDot(color: NSColor) -> NSAttributedString {
         let dot = NSMutableAttributedString(string: " ")
@@ -1240,53 +1238,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                          .font: NSFont.systemFont(ofSize: UI.dotSize),
                          .baselineOffset: UI.dotBaselineOffset]))
         return dot
-    }
-
-    private func driveMenuPrimaryTitle(_ primary: String, active: Bool) -> NSMutableAttributedString {
-        let title = NSMutableAttributedString(
-            string: primary,
-            attributes: [.font: NSFont.menuFont(ofSize: 0)])
-        if active {
-            title.append(activityDot(color: .systemBlue))
-        }
-        return title
-    }
-
-    private func driveMenuSecondaryTitle(_ secondary: String?) -> NSAttributedString {
-        NSAttributedString(
-            string: secondary ?? "",
-            attributes: [
-                .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize),
-                .foregroundColor: NSColor.secondaryLabelColor
-            ])
-    }
-
-    /// 이름과 용량만 native NSMenuItem(네이티브 메뉴 항목)의 두 줄 제목으로 결합한다.
-    /// custom view를 쓰지 않아 선택 강조·키보드·VoiceOver 입력과 기존 action 경로를 유지한다.
-    private func driveMenuItemTitle(primary: NSAttributedString,
-                                    secondary: NSAttributedString) -> NSAttributedString {
-        let title = NSMutableAttributedString(attributedString: primary)
-        if secondary.length > 0 {
-            title.append(NSAttributedString(string: "\n"))
-            title.append(secondary)
-        }
-        return title
-    }
-
-    /// LinearMouse의 상태 정보처럼 드라이브 동작을 메뉴 위쪽에 두 줄로 한 번만 흐리게 표시한다.
-    /// action 없는 native item이라 클릭 영역이나 키보드 실행 경로를 추가하지 않는다.
-    private func driveUsageHintMenuItem() -> NSMenuItem {
-        let usage = String(localized: "Click: Open in Finder\n⌘-Click / Right-Click: Eject")
-        let item = NSMenuItem(title: usage, action: nil, keyEquivalent: "")
-        item.attributedTitle = NSAttributedString(
-            string: usage,
-            attributes: [
-                .font: NSFont.menuFont(ofSize: 0),
-                .foregroundColor: NSColor.secondaryLabelColor
-        ])
-        item.isEnabled = false
-        item.setAccessibilityLabel(String(localized: "Click to open in Finder. ⌘+click or right-click to eject."))
-        return item
     }
 
     fileprivate struct PhysicalWholeDiskResolution {
@@ -1443,11 +1394,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             menu.addItem(NSMenuItem.separator())
         }
 
-        if DriveUsageHintPresentationPolicy.shouldShow(displayedDriveCount: drives.count) {
-            menu.addItem(driveUsageHintMenuItem())
-            menu.addItem(NSMenuItem.separator())
-        }
-
         if drives.isEmpty {
             let empty = NSMenuItem(title: String(localized: "No External Drives"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
@@ -1457,69 +1403,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             // 사용자가 모르는 사이 백업 디스크가 자동 추출되어 백업 사이클 깨지는 사고 방지.
             autoExcludeNewTimeMachineDisks(drives)
 
-            let rows = drives.map { drive in
-                let isExcluded = ExcludedVolumes.isExcluded(drive.volumeUUID)
-                // 디스크 상태 라벨 — 한 번에 하나만 (TM 디스크는 자동 제외가 기본이라 TM 우선):
-                //   macOS 14+ → 네이티브 badge ("업무백업  Time Machine") — 본문과 분리된 회색 캡션
-                //   macOS 13  → 괄호 suffix fallback ("업무백업 (Time Machine)")
-                let statusLabel: String? = drive.isTimeMachine
-                    ? "Time Machine"
-                    : (isExcluded ? String(localized: "auto-eject excluded") : nil)
-
-                let baseTitle: String
-                if #available(macOS 14.0, *) {
-                    baseTitle = drive.name
-                } else {
-                    baseTitle = statusLabel.map { "\(drive.name) (\($0))" } ?? drive.name
-                }
+            for drive in drives {
+                let status = drive.isTimeMachine ? "Time Machine" :
+                    (ExcludedVolumes.isExcluded(drive.volumeUUID) ? String(localized: "auto-eject excluded") : nil)
                 let detail = capacityDetail(forVolumeURL: drive.url)
                 let activity = volumeActivity(drive.url)
-                let active = activity.writing || activity.reading
-                var accessibilityParts = [baseTitle]
-                // macOS 13은 statusLabel이 이미 baseTitle의 괄호 suffix에 포함된다.
-                if #available(macOS 14.0, *), let statusLabel {
-                    accessibilityParts.append(statusLabel)
-                }
-                if let detail {
-                    accessibilityParts.append(detail)
-                }
-                return (drive: drive,
-                        statusLabel: statusLabel,
-                        baseTitle: baseTitle,
-                        accessibilityLabel: accessibilityParts.joined(separator: "\n"),
-                        activity: activity,
-                        primary: driveMenuPrimaryTitle(baseTitle, active: active),
-                        secondary: driveMenuSecondaryTitle(detail))
-            }
-
-            for row in rows {
-                let drive = row.drive
-                let item = NSMenuItem(title: row.baseTitle,
-                                      action: #selector(activateDriveMenuItem(_:)),
-                                      keyEquivalent: "")
+                let actionHint = String(localized: "Click to open in Finder. Right-click or Control-click to eject.")
+                let help = [drive.name, status, detail?.usage ?? detail?.free,
+                            activityTooltip(writing: activity.writing, reading: activity.reading), actionHint]
+                    .compactMap { $0 }.joined(separator: "\n")
+                let payload = DriveMenuItemPayload(url: drive.url, displayName: drive.name,
+                                                   identity: capturedManualIdentity(at: drive.url.path))
+                let item = NSMenuItem(title: drive.name, action: #selector(openDriveMenuItem(_:)), keyEquivalent: "")
                 item.target = self
-                item.representedObject = DriveMenuItemPayload(url: drive.url,
-                                                              displayName: drive.name)
+                item.representedObject = payload
                 item.isEnabled = !isRefreshing
-                item.image = menuSymbol(drive.isTimeMachine ? "clock.arrow.circlepath" : drive.kind.symbolName,
-                                        fallback: "externaldrive")
-                if #available(macOS 14.0, *), let statusLabel = row.statusLabel {
-                    item.badge = NSMenuItemBadge(string: statusLabel)
-                }
-                // 드라이브 행에는 이름·상태·용량만 표시한다. 동작 안내는 목록 위에 한 번만 둔다.
-                item.attributedTitle = driveMenuItemTitle(primary: row.primary,
-                                                          secondary: row.secondary)
-                // 기존 읽기/쓰기 경고를 보존하면서 클릭 동작을 안내한다.
-                let actionHint = String(localized: "Click to open in Finder. ⌘+click or right-click to eject.")
-                if let activityHint = activityTooltip(writing: row.activity.writing,
-                                                       reading: row.activity.reading) {
-                    item.toolTip = "\(activityHint)\n\(actionHint)"
-                } else {
-                    item.toolTip = actionHint
-                }
-                // 상단의 시각용 사용법은 중복 낭독하지 않되 기존 이름·상태·용량 정보는 보존한다.
-                item.setAccessibilityLabel(row.accessibilityLabel)
-                item.setAccessibilityHelp(item.toolTip)
+                let icon = menuSymbol(drive.isTimeMachine ? "clock.arrow.circlepath" : drive.kind.symbolName,
+                                      fallback: "externaldrive")
+                item.view = MountedDriveMenuRow(name: drive.name, icon: icon, status: status,
+                    freeSpace: detail?.free, active: activity.writing || activity.reading, help: help,
+                    enabled: !isRefreshing) { [weak self] action in
+                        self?.performDriveMenuAction(action, payload: payload)
+                    }
+                item.toolTip = help
+                item.setAccessibilityHelp(help)
                 menu.addItem(item)
             }
             menu.addItem(NSMenuItem.separator())
@@ -1637,13 +1544,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             menu.addItem(pendingItem)
         }
 
-        // Billing actions live in Settings so the menu stays focused on drive operations. Keep one
-        // entry only while a free/in-progress configured state needs a path to that pane.
-        if let billingController,
-           PremiumMenuPolicy.entry(isConfigured: billingController.isConfigured,
-                                   hasPremiumAccess: billingController.hasPremiumAccess,
-                                   hasInProgressAction: isPurchaseInProgress ||
-                                       isCheckingPurchaseStatus || isRestoringPurchase) == .openSettings {
+        if billingController?.isConfigured == true &&
+            (isPurchaseInProgress || isCheckingPurchaseStatus || isRestoringPurchase) {
             let premiumItem = NSMenuItem(title: String(localized: "Characters…"),
                                          action: #selector(showPremiumSettings(_:)),
                                          keyEquivalent: "")
@@ -1651,16 +1553,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             menu.addItem(premiumItem)
             menu.addItem(NSMenuItem.separator())
         }
-
-        // 유틸리티 행(업데이트/설정/종료)은 아이콘 없이 텍스트만 — 아이콘은 콘텐츠(디스크)와
-        // 경고(⚠)에만. 시스템 Wi-Fi/배터리 메뉴와 같은 문법 (UI 컨벤션: 아이콘 정책).
-        let checkUpdates = NSMenuItem(title: String(localized: "Check for Updates…"),
-                                      action: #selector(checkForUpdatesFromMenu(_:)),
-                                      keyEquivalent: "")
-        checkUpdates.target = self
-        menu.addItem(checkUpdates)
-
-        menu.addItem(NSMenuItem.separator())
 
         let settings = NSMenuItem(title: String(localized: "Settings…"),
                                   action: #selector(showSettingsWindow(_:)),
@@ -2201,28 +2093,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    /// 일반 클릭은 Finder에서 열고, 정확한 Command+좌클릭 또는 보조키 없는 우클릭은 개별 추출로 보낸다.
-    /// event는 메뉴 action 진입 즉시 snapshot해 이후 main-loop event 변화와 분리한다.
-    @objc private func activateDriveMenuItem(_ sender: NSMenuItem) {
+    @objc private func openDriveMenuItem(_ sender: NSMenuItem) {
         guard let payload = sender.representedObject as? DriveMenuItemPayload else { return }
+        performDriveMenuAction(.openInFinder, payload: payload)
+    }
+
+    private func performDriveMenuAction(_ action: DriveMenuAction, payload: DriveMenuItemPayload) {
         let url = payload.url
         let name = payload.displayName
-        let event = NSApp.currentEvent
-        let flags = event?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
-        let click: DriveMenuClickKind
-        switch event?.type {
-        case .leftMouseDown, .leftMouseUp: click = .primary
-        case .rightMouseDown, .rightMouseUp: click = .secondary
-        default: click = .other
-        }
-        let action = DriveMenuActionPolicy.action(
-            click: click,
-            hasCommand: flags.contains(.command),
-            hasOption: flags.contains(.option),
-            hasControl: flags.contains(.control),
-            hasShift: flags.contains(.shift)
-        )
-
         DriveMenuActionExecutor.perform(
             action: action,
             openInFinder: {
@@ -2233,7 +2111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 return opened
             },
             eject: { [weak self] in
-                self?.ejectOne(url: url, name: name)
+                self?.startManualEject(url: url, name: name, expected: payload.identity)
             },
             notifyOpenFailure: { [weak self] in
                 guard let self else { return }
@@ -2303,17 +2181,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             self.manualDiskCommands.release(context.token)
             DispatchQueue.main.async {
                 if self.lastManualCommandID == context.token, context.results.snapshot.isEmpty {
-                    self.manualOperationTitle = String(localized: "No disk operation performed")
-                    self.manualOperationMenuItem?.title = self.manualOperationTitle ?? ""
+                    self.manualOperationTitle = nil
+                    self.manualOperationMenuItem?.isHidden = true
                 }
                 self.requestAutomaticRemount(trigger: "manualCommandFinished")
                 self.scheduleLidReconnectDrainIfNeeded()
             }
         }
-    }
-
-    private func ejectOne(url: URL, name: String) {
-        startManualEject(url: url, name: name, expected: capturedManualIdentity(at: url.path))
     }
 
     /// The reservation starts before any modal confirmation and survives late DA callbacks.
@@ -9528,10 +9402,10 @@ private enum DiskMenuSnapshotCache {
 // MARK: - External Drive Detection
 
 enum ExternalDeviceKind {
-    case disk
+    case disk, sdCard
 
     var symbolName: String {
-        "externaldrive"
+        self == .sdCard ? "sdcard" : "externaldrive"
     }
 
     var unmountedSymbolName: String {
@@ -9588,7 +9462,7 @@ struct ExternalDrive {
                 let url = URL(fileURLWithPath: mountPoint)
                 drives.append(ExternalDrive(name: volume.name,
                                             url: url,
-                                            kind: .disk,
+                                            kind: isInternal ? .sdCard : .disk,
                                             volumeUUID: volume.volumeUUID,
                                             isTimeMachine: isTimeMachineDisk(volumeURL: url)))
                 mountedWholeDiskBSDs.insert(bsd)
@@ -9658,7 +9532,7 @@ struct ExternalDrive {
             // diskutil 인벤토리 실패 fallback 에서도 Volume UUID 를 채워 ExcludedVolumes 매칭 /
             // autoExclude 영속화가 동작하게 한다 (예전엔 nil → 제외 무효화로 TM 오추출 위험).
             drives.append(ExternalDrive(name: name, url: url,
-                                        kind: .disk,
+                                        kind: isInternal ? .sdCard : .disk,
                                         volumeUUID: v.volumeUUIDString,
                                         isTimeMachine: isTM))
         }
@@ -9692,7 +9566,7 @@ struct ExternalDrive {
             drives.append(ExternalDrive(
                 name: values.volumeName ?? url.lastPathComponent,
                 url: url,
-                kind: .disk,
+                kind: .sdCard,
                 volumeUUID: values.volumeUUIDString,
                 isTimeMachine: isTimeMachineDisk(volumeURL: url)
             ))
@@ -9800,6 +9674,11 @@ struct UnmountedExternal {
                   let volume = volumes.first
             else { continue }
 
+            // An unmounted Simulator APFS volume has no mount path to identify it by.
+            // Its bus is "Disk Image", while an APFS container on a USB SSD reports "USB".
+            let info = DiskUtilInfo.plist(for: bsd, timeout: 1.0)
+            guard let bus = DiskUtilInfo.busProtocol(in: info), !bus.isEmpty,
+                  bus != "Disk Image", bus != "Virtual Interface" else { continue }
             unmounted.append(UnmountedExternal(bsdName: bsd, displayName: volume.name, kind: .disk))
         }
         log.info("UnmountedExternal.list: found \(unmounted.count, privacy: .public) candidates = \(unmounted.map { "\($0.displayName)(\($0.bsdName))" }, privacy: .public)")
@@ -11074,7 +10953,7 @@ private final class DAInventory {
                 let drive = ExternalDrive(
                     name: name,
                     url: url,
-                    kind: .disk,
+                    kind: probe.busProtocol == "Secure Digital" ? .sdCard : .disk,
                     volumeUUID: volume.volumeUUID,
                     isTimeMachine: volume.isTimeMachine
                 )
@@ -11128,7 +11007,7 @@ private final class DAInventory {
                 drives.append(ExternalDrive(
                     name: name,
                     url: url,
-                    kind: .disk,
+                    kind: probe.busProtocol == "Secure Digital" ? .sdCard : .disk,
                     volumeUUID: vol.volumeUUID,
                     isTimeMachine: vol.isTimeMachine
                 ))

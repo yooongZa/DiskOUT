@@ -71,13 +71,13 @@ DiskOUT은 normal unmount(정상 마운트 해제)를 먼저 시도합니다. �
 
 | 동작 | 방법 |
 |---|---|
-| Finder 열기 / 개별 추출 | 메뉴바 아이콘 → 드라이브 이름 클릭 / <kbd>⌘</kbd>+클릭 |
+| Finder 열기 / 개별 추출 | 드라이브 이름을 누르면 Finder에서 열립니다. ⏏ 버튼, 우클릭 또는 Control-클릭으로 해당 드라이브를 추출합니다. |
 | 모두 추출 | 메뉴 "모두 추출" 또는 <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> |
 | 즉시 모두 추출 | 메뉴바 아이콘 **우클릭** |
 | 추출 + 잠자기 | 메뉴 "추출하고 잠자기" — 모두 성공해야 잠자기 시작 |
 | 마운트 안 된 외장 마운트 | 메뉴 하단 섹션 클릭 또는 <kbd>⌃</kbd><kbd>⌘</kbd><kbd>E</kbd> |
 | 마운트 + Finder 열기 | 마운트 안 된 외장에 <kbd>⌘</kbd>+클릭 |
-| 환경설정 | 메뉴 "환경설정…" 또는 <kbd>⌘</kbd><kbd>,</kbd> |
+| 환경설정 | 메뉴 "설정…" 또는 <kbd>⌘</kbd><kbd>,</kbd> |
 
 ### 자동 실행
 
@@ -169,8 +169,8 @@ DiskOUT 의 자동(잠자기) 추출은 정상 unmount 단계를 먼저 시도�
 | **기본 캐릭터 13종** | 0~12개에 맞춰 바뀌며 얼굴과 비율을 통일. 2는 일반 자전거, 3은 끝이 뾰족한 세발낙지, 8은 여덟 다리 문어, 9는 아홉 꼬리 구미호. 보통 활동은 프레임당 120ms, 고활동은 80ms. 자전거는 8프레임, 나머지는 6프레임으로 재생하며 유휴 시 잠드는 모습으로 전환. |
 | **할로윈 숫자 캐릭터 0~9** | 0 호박 · 1 숫자 1 모양 지팡이 · 2 할로윈 자전거 · 3 케르베로스 · 4 네 발로 걷는 책상 · 5 마녀 모자를 쓴 별 · 6 여섯 방향 거미줄 · 7 숫자 7 모양 낫 · 8 여덟 다리 거미 · 9 구미호. 실제 디스크 개수에 맞춰 자동으로 바뀌며, 10개 이상은 숫자로 표시. |
 | **읽기/쓰기 활동 표시** | 외장에 읽기·쓰기 I/O 가 진행 중이면 메뉴바 숫자 옆 작은 systemBlue `●` + "읽는 중 / 쓰는 중 — 분리하지 마세요" tooltip (업데이트 알림의 빨간 `●` 와 색으로 구분). 메뉴에서는 **그 디스크 항목 옆에만** 파란 `●` — 어떤 디스크가 바쁜지 바로 식별하고, tooltip 으로 읽기·쓰기·둘 다를 구분. 물리 디스크 I/O 카운터(IORegistry)를 1.5s 폴링, 볼륨→물리 매핑은 parent-walk 로 RAID·APFS 합성·직결 모두 처리. 읽기는 background 인덱싱 오탐 방지로 임계가 높음. 추출 뒤 최신 마운트 목록과 물리 매핑이 확인되면 해당 디스크의 파란 점을 제거하고, 아직 마운트된 다른 디스크의 활동 상태는 유지. 외장 있을 때만 가동 (배터리) |
-| **디스크 용량 / 사용률** | 각 디스크 메뉴 항목 2번째 줄에 *남은 용량 · 사용률* 표시 — 예 `2.9 TB free · 40% used`. 메뉴 열 때 `URLResourceValues` 로 조회 (프로세스 호출 없음) |
-| Finder 열기 / 개별 추출 | 드라이브 이름 클릭 = Finder 열기, <kbd>⌘</kbd>+클릭 = 개별 추출. 목록 맨 위에 기본 메뉴 크기의 흐린 `클릭: Finder에서 열기` / `⌘클릭: 드라이브 추출` 안내를 두 줄로 한 번 표시하고, 드라이브 행에는 이름·상태·용량만 표시 |
+| **디스크 용량 / 사용률** | 드라이브 이름 옆에 남은 용량을 표시합니다. 포인터를 올리면 사용률도 볼 수 있습니다. |
+| Finder 열기 / 개별 추출 | 드라이브 이름을 누르면 Finder에서 열립니다. ⏏ 버튼, 우클릭 또는 Control-클릭으로 해당 드라이브를 추출합니다. |
 | **쓰는 중 추출 확인** | 쓰는 중인 디스크를 수동 추출하거나 **“추출하고 잠자기”**를 실행하면 확인 대화상자(취소가 기본). 설정이 켜진 뚜껑 닫기는 확인 없이 busy 또는 2초 무응답 뒤 Force가 가능하고, idle/display/forced sleep은 Force하지 않음 |
 | **점유 앱 끄고 재시도** | 추출 실패 시 디스크를 잡고 있는 앱 중 *끌 수 있는 일반 앱*이 있으면 알림에 "앱 종료 후 재시도" 버튼. 누르면 graceful 종료(`forceTerminate` 안 씀) → 1회 재추출. Finder · 시스템 데몬 · 자기 자신 제외 |
 | 모두 추출 | 메뉴 항목 또는 단축키 |
@@ -189,11 +189,11 @@ DiskOUT 의 자동(잠자기) 추출은 정상 unmount 단계를 먼저 시도�
 | 결과 알림 | **무음** banner + 메뉴바 아이콘 ✓/!/✗ (circle 계열 심볼로 통일). 부재 중 발생하거나 negative 결과 (실패·재마운트 실패·sleep 추출 실패) 만 **알림 센터에 보관**, 본인 trigger + 성공은 banner 만 잠깐 표시 |
 | 병렬 추출 | `DispatchGroup` 으로 N개 드라이브 동시 추출 |
 | **로그인 시 자동 실행** | 환경설정 → General에서 설정. `SMAppService.mainApp` 사용. `.requiresApproval`이면 혼합 상태와 “로그인 항목 허용 필요” 라벨을 표시하고 시스템 설정으로 안내 |
-| **환경설정 창** | <kbd>⌘</kbd><kbd>,</kbd> 또는 메뉴의 “환경설정…”. 설정 창은 일반(실행·언어·알림·진단), 디스크(자동 추출·제외 디스크·단축키), 캐릭터, 정보 네 탭으로 구성한다. |
+| **환경설정 창** | <kbd>⌘</kbd><kbd>,</kbd> 또는 메뉴의 “설정…”. 설정 창은 일반(실행·언어·알림·진단), 디스크(자동 추출·제외 디스크·단축키), 캐릭터, 정보 네 탭으로 구성한다. |
 | **단축키 충돌 자동 정정** | 추출 / 마운트 / 추출하고 잠자기 단축키가 같은 preset 으로 저장되면 충돌 감지 + 다른 preset 으로 자동 이동 + alert |
 | **단축키·권한 안내** | 전역 단축키는 손쉬운 사용 권한 없이 동작합니다. 등록 충돌은 메뉴에서 안내하며, 알림 권한이 차단된 경우 시스템 설정으로 이동할 수 있습니다 |
 | **알림 세부 제어** | 전체 알림, 성공 알림, 실패 알림을 각각 토글. 기본은 모두 ON. macOS 시스템 설정에서 알림이 차단됐으면 상태를 표시하고 해당 설정을 바로 열 수 있음 |
-| **다국어 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 254개 키. 시스템 선호 언어 목록 전체에서 첫 지원 언어를 자동 선택하고, 모두 미지원이면 영어로 fallback. 환경설정 General → Language에서 시스템 따라가기 또는 명시 언어 선택 가능 |
+| **다국어 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 255개 키. 시스템 선호 언어 목록 전체에서 첫 지원 언어를 자동 선택하고, 모두 미지원이면 영어로 fallback. 환경설정 General → Language에서 시스템 따라가기 또는 명시 언어 선택 가능 |
 | **자동 업데이트 (Sparkle 2)** | 24시간 주기로 백그라운드 체크. 새 버전 발견 시 다이얼로그 안 띄우고 **메뉴바 아이콘에 작은 systemRed `●` + 메뉴 안 "X.Y.Z 업데이트…" 항목 (같은 빨간 점 prefix)** 으로만 표시 (gentle reminder). 사용자가 클릭하면 상태 메뉴를 닫은 뒤 Sparkle 확인을 시작하고, 확인 중·업데이트 안내·업데이트 없음/오류 modal 단계에서 전면 표시를 제한된 횟수로 다시 요청. EdDSA(Ed25519) + Apple Code Signing 이중 검증. appcast 호스팅은 GitHub Pages, DMG 호스팅은 GitHub Releases — 무료 운영 |
 | **Per-disk 자동 추출 제외** | 설정 → 디스크에서 자동 추출을 제외할 볼륨을 고른다. Volume UUID 기반 (케이블 슬롯 바뀌어도 유지). 자동 path 만 영향, 명시적 추출은 그대로. |
 | **Time Machine 자동 보호** | TM 백업 디스크 자동 식별 (`Backups.backupdb` / `.com.apple.timemachine.donotpresent` 검사) → 첫 등장 시 자동 추출에서 제외 + 1회 알림. 메뉴에 시계 아이콘 + Time Machine badge(배지) 표기 (macOS 14+, 13은 괄호) |
@@ -229,7 +229,7 @@ diskOUT/
 ├── PremiumAccessPolicy.swift    # fail-closed entitlement 검증 정책
 ├── StatusCharacterAnimator.swift # 0~12 메뉴바 character animation
 ├── StatusItemPresentation.swift # 무료/Premium 표시와 Preview build 경계
-├── Localizable.xcstrings        # ko + en + ja + zh-Hans 번역 (Xcode String Catalog, 254 키)
+├── Localizable.xcstrings        # ko + en + ja + zh-Hans 번역 (Xcode String Catalog, 255 키)
 ├── main.swift                   # 명시적 entry point (NSApp.run)
 ├── Info.plist                   # bundle metadata (xcodegen 자동 생성)
 ├── DiskOUT.entitlements         # 빈 plist. project.yml 의 entitlements 명시 함정 방지용
@@ -322,7 +322,7 @@ printf 'Failed build preserved at: %s\n' "$FAILED_APP"
 
 ### 옵션 변경 위치
 
-대부분은 메뉴의 **환경설정…** 에서 바로 변경. 코드 수정이 필요한 항목만:
+대부분은 메뉴의 **설정…** 에서 바로 변경. 코드 수정이 필요한 항목만:
 
 | 바꿀 것 | 위치 |
 |---|---|

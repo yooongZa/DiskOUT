@@ -247,31 +247,9 @@ final class OneShotBooleanCallback: @unchecked Sendable {
     }
 }
 
-enum PremiumMenuEntry: Equatable, Sendable {
-    case hidden
-    case openSettings
-}
-
-enum PremiumMenuPolicy {
-    static func entry(isConfigured: Bool,
-                      hasPremiumAccess: Bool,
-                      hasInProgressAction: Bool) -> PremiumMenuEntry {
-        guard isConfigured else { return .hidden }
-        return (!hasPremiumAccess || hasInProgressAction) ? .openSettings : .hidden
-    }
-}
-
 enum DriveMenuAction: Equatable, Sendable {
     case openInFinder
     case eject
-}
-
-enum DriveUsageHintPresentationPolicy {
-    /// The non-interactive usage hint is useful only when at least one mounted
-    /// drive row can perform the described actions.
-    static func shouldShow(displayedDriveCount: Int) -> Bool {
-        displayedDriveCount > 0
-    }
 }
 
 enum DriveMenuClickKind {
@@ -281,17 +259,17 @@ enum DriveMenuClickKind {
 }
 
 enum DriveMenuActionPolicy {
-    /// Eject requires an exact Command + primary click or an unmodified secondary click.
+    /// Control-click can arrive as a primary or secondary event.
     /// Keyboard/Accessibility activation, a missing event, and mixed modifiers open Finder.
     static func action(click: DriveMenuClickKind,
                        hasCommand: Bool,
                        hasOption: Bool,
                        hasControl: Bool,
                        hasShift: Bool) -> DriveMenuAction {
-        guard !hasOption, !hasControl, !hasShift else { return .openInFinder }
+        guard !hasCommand, !hasOption, !hasShift else { return .openInFinder }
         switch click {
-        case .primary: return hasCommand ? .eject : .openInFinder
-        case .secondary: return hasCommand ? .openInFinder : .eject
+        case .primary: return hasControl ? .eject : .openInFinder
+        case .secondary: return .eject
         case .other: return .openInFinder
         }
     }

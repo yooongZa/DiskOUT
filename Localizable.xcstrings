@@ -1801,31 +1801,31 @@
         }
       }
     },
-    "Click: Open in Finder\n⌘-Click / Right-Click: Eject": {
+    "Eject %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Click: Open in Finder\n⌘-Click / Right-Click: Eject"
+            "value": "Eject %@"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "클릭: Finder에서 열기\n⌘클릭 / 우클릭: 드라이브 추출"
+            "value": "%@ 추출"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "クリック：Finderで開く\n⌘クリック／右クリック：取り出す"
+            "value": "%@ を取り出す"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "点击：在“访达”中打开\n⌘点击／右键点击：推出"
+            "value": "推出%@"
           }
         }
       }
@@ -1859,31 +1859,31 @@
         }
       }
     },
-    "Click to open in Finder. ⌘+click or right-click to eject.": {
+    "Click to open in Finder. Right-click or Control-click to eject.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Click to open in Finder. ⌘+click or right-click to eject."
+            "value": "Click to open in Finder. Right-click or Control-click to eject."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "클릭하면 Finder에서 열고, ⌘클릭이나 우클릭하면 추출합니다."
+            "value": "클릭하면 Finder에서 열고, 우클릭하거나 Control을 누른 채 클릭하면 추출합니다."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "クリックで Finder を開き、⌘クリックまたは右クリックで取り出します。"
+            "value": "クリックで Finder で開き、右クリックまたは Control＋クリックで取り出します。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "点击可在“访达”中打开，⌘点击或右键点击可推出。"
+            "value": "点击以在“访达”中打开，右键点击或按住 Control 键点击以推出。"
           }
         }
       }
@@ -4308,7 +4308,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "환경설정…"
+            "value": "설정…"
           }
         },
         "ja": {
@@ -4379,6 +4379,35 @@
           "stringUnit": {
             "state": "translated",
             "value": "更新到 %@…"
+          }
+        }
+      }
+    },
+    "%@ free": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ free"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 남음"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空き %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 可用"
           }
         }
       }

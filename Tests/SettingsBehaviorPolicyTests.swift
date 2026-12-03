@@ -32,8 +32,6 @@ private enum SettingsBehaviorPolicyTests {
         testLibraryLedgerConcurrentLastOwnerDrainsOnce()
         testCancelableRegistryBoundaries()
         testOneShotCallbackUnderConcurrency()
-        testPremiumMenuPolicy()
-        testDriveUsageHintPresentation()
         testDriveMenuActionRequiresExactEjectClick()
         print("SettingsBehaviorPolicyTests: PASS")
     }
@@ -189,32 +187,6 @@ private enum SettingsBehaviorPolicyTests {
         expect(recorder.snapshot.count == 1, "racing URLSession completions publish exactly once")
     }
 
-    private static func testPremiumMenuPolicy() {
-        expect(PremiumMenuPolicy.entry(isConfigured: false, hasPremiumAccess: false,
-                                       hasInProgressAction: false) == .hidden,
-               "unconfigured billing stays hidden")
-        expect(PremiumMenuPolicy.entry(isConfigured: true, hasPremiumAccess: false,
-                                       hasInProgressAction: false) == .openSettings,
-               "free configured build links to Settings")
-        expect(PremiumMenuPolicy.entry(isConfigured: true, hasPremiumAccess: true,
-                                       hasInProgressAction: false) == .hidden,
-               "active Premium needs no menu row")
-        expect(PremiumMenuPolicy.entry(isConfigured: true, hasPremiumAccess: true,
-                                       hasInProgressAction: true) == .openSettings,
-               "in-progress state remains reachable")
-    }
-
-    private static func testDriveUsageHintPresentation() {
-        expect(!DriveUsageHintPresentationPolicy.shouldShow(displayedDriveCount: -1),
-               "invalid negative drive counts do not show the usage hint")
-        expect(!DriveUsageHintPresentationPolicy.shouldShow(displayedDriveCount: 0),
-               "an empty drive list does not show an inapplicable usage hint")
-        expect(DriveUsageHintPresentationPolicy.shouldShow(displayedDriveCount: 1),
-               "one mounted drive shows the shared usage hint")
-        expect(DriveUsageHintPresentationPolicy.shouldShow(displayedDriveCount: 8),
-               "multiple mounted drives still show only the shared section-level hint")
-    }
-
     private static func testDriveMenuActionRequiresExactEjectClick() {
         func action(click: DriveMenuClickKind = .primary,
                     command: Bool = false,
@@ -236,16 +208,17 @@ private enum SettingsBehaviorPolicyTests {
                "a missing mouse event opens Finder")
         expect(action(click: .other, command: true) == .openInFinder,
                "keyboard or Accessibility activation cannot eject")
-        expect(action(command: true) == .eject,
-               "an exact Command primary click ejects")
+        expect(action(command: true) == .openInFinder,
+               "a Command click opens Finder")
+        expect(action(control: true) == .eject, "Control-click ejects")
         expect(action(click: .secondary) == .eject,
                "an unmodified secondary click ejects")
         expect(action(click: .secondary, command: true) == .openInFinder,
                "Command-secondary click fails safe to Finder")
         expect(action(click: .secondary, option: true) == .openInFinder,
                "Option-secondary click fails safe to Finder")
-        expect(action(click: .secondary, control: true) == .openInFinder,
-               "Control-secondary click fails safe to Finder")
+        expect(action(click: .secondary, control: true) == .eject,
+               "a Control-click delivered as secondary also ejects")
         expect(action(click: .secondary, shift: true) == .openInFinder,
                "Shift-secondary click fails safe to Finder")
         expect(action(command: true, option: true) == .openInFinder,

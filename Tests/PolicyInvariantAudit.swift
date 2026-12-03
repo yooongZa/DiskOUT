@@ -167,7 +167,7 @@ private func checkMenuClicks() {
             let action = DriveMenuActionPolicy.action(click: kind, hasCommand: mask & 1 != 0,
                                                       hasOption: mask & 2 != 0, hasControl: mask & 4 != 0,
                                                       hasShift: mask & 8 != 0)
-            let eject = (kind == .primary && mask == 1) || (kind == .secondary && mask == 0)
+            let eject = (kind == .primary && mask == 4) || (kind == .secondary && [0, 4].contains(mask))
             precondition(action == (eject ? .eject : .openInFinder))
             for opens in [false, true] {
                 var calls: [String] = []
