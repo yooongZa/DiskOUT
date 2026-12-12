@@ -365,7 +365,7 @@ final class PaddleBillingController {
     private var portalGeneration = 0
     private var restoreGeneration = 0
     private var refreshCompletions: [(Bool) -> Void] = []
-    private var portalCompletion: ((URL?) -> Void)?
+    private var portalCompletions: [(URL?) -> Void] = []
     private var restoreCompletion: ((Bool) -> Void)?
     private var purchasePollGeneration = 0
     private var leaseGeneration = 0
@@ -565,13 +565,14 @@ final class PaddleBillingController {
             completion(nil)
             return
         }
-        guard portalTask == nil else { return }
         guard canOpenPurchaseDetails,
               let bindingSecret,
               let url = configuration.portalURL() else {
             completion(nil)
             return
         }
+        portalCompletions.append(completion)
+        guard portalTask == nil else { return }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -581,7 +582,6 @@ final class PaddleBillingController {
         request.setValue(installationID, forHTTPHeaderField: "X-DiskOUT-Install-ID")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        portalCompletion = completion
         portalGeneration += 1
         let generation = portalGeneration
         let task = session.dataTask(with: request) { [weak self] data, response, error in
@@ -715,7 +715,8 @@ final class PaddleBillingController {
         portalGeneration += 1
         portalTask?.cancel()
         portalTask = nil
-        portalCompletion = nil
+        let pendingPortalCompletions = portalCompletions
+        portalCompletions.removeAll()
         restoreGeneration += 1
         restoreTask?.cancel()
         restoreTask = nil
@@ -729,6 +730,7 @@ final class PaddleBillingController {
         leaseGeneration += 1
         cancelLeaseTasks()
         currentPremiumLeaseExpiration = nil
+        pendingPortalCompletions.forEach { $0(nil) }
     }
 
     private static func isAllowedPaddlePortalURL(_ url: URL) -> Bool {
@@ -738,9 +740,9 @@ final class PaddleBillingController {
     }
 
     private func finishPortal(url: URL?) {
-        let completion = portalCompletion
-        portalCompletion = nil
-        completion?(url)
+        let completions = portalCompletions
+        portalCompletions.removeAll()
+        completions.forEach { $0(url) }
     }
 
     private func finishRestore(generation: Int, success: Bool) {

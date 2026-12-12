@@ -2006,9 +2006,12 @@ private enum PaddleBillingControllerTests {
             portalURL = $0
             portalDidComplete = true
         }
+        var joined: [URL?] = []
+        controller.requestPortalURL { joined.append($0) }
 
         expect(waitUntil { portalDidComplete }, "portal session request completes")
         expect(portalURL?.host == "customer-portal.paddle.com", "validated Paddle portal URL is returned")
+        expect(joined == [portalURL], "concurrent portal callers receive the same validated result once")
         expect(StubURLProtocol.requests.count == 1, "portal uses one request")
         let request = StubURLProtocol.requests[0]
         expect(request.httpMethod == "POST", "portal session uses POST")
@@ -2031,7 +2034,16 @@ private enum PaddleBillingControllerTests {
         expect(waitUntil { portalDidComplete }, "invalid-host portal response completes")
         expect(portalURL == nil, "non-Paddle portal host is rejected")
 
+        StubURLProtocol.reset(preservingSession: true) { _, _ in
+            StubURLProtocol.Plan(delay: 0.08, data: validPortal)
+        }
+        var canceled: [URL?] = []
+        controller.requestPurchaseDetailsURL { canceled.append($0) }
+        controller.requestPortalURL { canceled.append($0) }
+        expect(waitUntil { StubURLProtocol.requestCount == 1 }, "portal request is in flight")
         controller.stop()
+        pumpMainRunLoop(for: 0.12)
+        expect(canceled == [nil, nil], "stop completes each caller once and ignores a late portal link")
         session.invalidateAndCancel()
     }
 

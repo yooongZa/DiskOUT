@@ -3,6 +3,69 @@ private func verifyHistory(_ value: @autoclosure () -> Bool, _ message: String) 
     guard value() else { fputs("FAIL \(message)\n", stderr); exit(1) }
 }
 
+private extension LsofInspector {
+    static func verifyVolumePaths() {
+        let records = """
+        p101
+        cEditor
+        f1
+        ar
+        n/Volumes/Work/notes.txt
+        f2
+        aw
+        n/Volumes/Work Backup/similar.txt
+        p102
+        cOther
+        n/Volumes/Work Backup/notes.txt
+        p103
+        cOther
+        n/tmp/Volumes/Work/notes.txt
+        p104
+        cFinder
+        f3
+        au
+        n/Volumes/Work
+        pbad
+        n/Volumes/Work/file
+        """
+        let processes = parse(Data(records.utf8), volumePath: "/Volumes/Work")
+        let pids = processes.map(\.pid)
+        verifyHistory(pids.sorted() == [101, 104], "blocker must belong to the selected volume, got \(pids)")
+        verifyHistory(processes.first { $0.pid == 101 }?.access == ["r"] &&
+                      processes.first { $0.pid == 104 }?.access == ["r", "w"], "access is scoped to matching files")
+        let details = report(for: processes, volumePath: "/Volumes/Work")
+        verifyHistory(details.contains("notes.txt") && !details.contains("similar.txt") &&
+                      details.contains(String(localized: "Read and write access")), "localized open files")
+    }
+}
+
+private func verifyForceFailureEvidence() {
+    for normalSucceeded in [false, true] {
+        let coordinator = SleepUnmountEscalationCoordinator()
+        coordinator.consume(.normalCallbackTimedOut, allowsForceFallback: true)
+        coordinator.consume(.forceCallbackFailure(.exclusiveAccess),
+                            terminal: .evidence(.callbackFailure(.exclusiveAccess, "force"), requestWasForced: true),
+                            allowsForceFallback: true)
+        verifyHistory(coordinator.terminalSnapshot() == nil, "normal may still succeed")
+        if normalSucceeded {
+            coordinator.consume(.normalCallbackSuccess, terminal: .evidence(.callbackSuccess, requestWasForced: false),
+                                allowsForceFallback: true)
+            guard case .evidence(.callbackSuccess, false) = coordinator.wait(timeout: 0) else {
+                verifyHistory(false, "late normal success must win")
+                return
+            }
+        } else {
+            coordinator.consume(.normalCallbackFailure(.busy),
+                                terminal: .evidence(.callbackFailure(.busy, "normal"), requestWasForced: false),
+                                allowsForceFallback: true)
+            guard case .evidence(.callbackFailure(.exclusiveAccess, "force"), true) = coordinator.wait(timeout: 0) else {
+                verifyHistory(false, "late normal decline replaced the original Force error")
+                return
+            }
+        }
+    }
+}
+
 private enum HistoryDiskFixture {
     // The test starts one command and waits for its reservation to finish before reconfiguring.
     static var identity: ManualDiskIdentity!
@@ -12,8 +75,17 @@ private enum HistoryDiskFixture {
     static var writing = false
     static var allowWrite = false
     static var confirmations = 0
+    static var inspections = 0
     static var submitted: [SleepUnmountGroupKey] = []
+    static var failedDisks: Set<String>?
     static var inventory: SleepAutomaticInventorySnapshot?
+    static var testingSleep = false
+    static var finalMount = ""
+    static var sleepExecutable: String { finalMount == "commandFailed" ? "/usr/bin/false" : "/usr/bin/true" }
+    static var sleepLaunches = 0
+    static var alerts: [String] = []
+    static var icons: [String] = []
+    static var libraryQuits = 0
 
     static func readIdentity() -> ManualDiskIdentity? {
         reads += 1
@@ -25,10 +97,64 @@ private enum HistoryDiskFixture {
         return allowWrite
     }
 
-    static func record(_ requests: [SleepUnmountRequest]) -> SleepEjectBatchResult {
-        submitted.append(contentsOf: requests.map(\.key))
+}
+
+extension AppDelegate {
+    private func historyUnmount(_ requests: [SleepUnmountRequest], attempt: EjectAndSleepAttemptID?,
+                                results: ManualDiskResultLedger?) -> SleepEjectBatchResult {
+        HistoryDiskFixture.submitted.append(contentsOf: requests.map(\.key))
+        if let failed = HistoryDiskFixture.failedDisks {
+            let labels = SleepUnmountBatchPresentationPolicy.labelsByRequest(requests)
+            for request in requests {
+                let outcome: ManualDiskOutcome = failed.contains(request.wholeDiskBSD ?? "") ? .failed : .ejected
+                for (target, label) in zip(request.targets, labels[request.key] ?? []) {
+                    results?.record(key: target.volumePath, name: label, outcome: outcome)
+                }
+            }
+            let summary = results?.summary
+            return SleepEjectBatchResult(attempted: requests.flatMap { $0.targets.map(\.name) },
+                success: summary?.succeeded ?? [], failure: summary?.failed.map { ($0, "busy") } ?? [],
+                remountTargets: [], manualAttemptID: nil)
+        }
+        var clean = Set<SleepRemountTarget>()
+        for request in requests {
+            guard let identity = Self.manualIdentity(for: request) else { continue }
+            clean.insert(Self.sleepRemountTarget(for: identity))
+            if let attempt {
+                for target in request.targets {
+                    results?.record(key: target.volumePath, name: target.name, outcome: .ejected)
+                }
+                recordManualEjectAndSleepEvent(.clean(.normal), identity: identity, attemptID: attempt)
+            }
+        }
         let names = requests.flatMap { $0.targets.map(\.name) }
-        return SleepEjectBatchResult(attempted: names, success: names, failure: [], remountTargets: [], manualAttemptID: nil)
+        return SleepEjectBatchResult(attempted: names, success: names, failure: [],
+                                     remountTargets: clean, manualAttemptID: attempt)
+    }
+}
+
+private extension DAInventory {
+    // Only the OS mount table and physical identity are synthetic. Run the app's final check.
+    private func historyMountedVolumes() -> [String: DiskInfo]? {
+        func volume(_ bsd: String, _ bus: String, _ name: String, internalDevice: Bool = false) -> DiskInfo {
+            DiskInfo(bsd: bsd + "s1", wholeDiskBSD: bsd, mediaRegistryEntryID: nil,
+                     isWholeDisk: false, isInternal: internalDevice, isRemovable: bus == "Secure Digital",
+                     isEjectable: false, busProtocol: bus, mountPath: "/Volumes/" + name,
+                     volumeName: name, volumeUUID: nil, mediaContent: nil)
+        }
+        physicalGenerations["disk99991"] = 700
+        var rows = [volume("disk0", "PCI-Express", "System", internalDevice: true),
+                    volume("disk1", "Disk Image", "Installer"), volume("disk2", "USB", "EFI")]
+        switch HistoryDiskFixture.finalMount {
+        case "new": rows.append(volume("disk99992", "USB", "Backup"))
+        case "card": rows.append(volume("disk99993", "Secure Digital", "SD", internalDevice: true))
+        case "original": rows.append(volume("disk99991", "USB", "A"))
+        case "unavailable": return nil
+        case "empty": return [:]
+        case "clear", "commandFailed": break
+        default: return nil
+        }
+        return Dictionary(uniqueKeysWithValues: rows.map { ($0.bsd, $0) })
     }
 }
 
@@ -124,6 +250,8 @@ extension OnboardingWindowController {
 
 extension AppDelegate {
     fileprivate func verifyHistoricalCommands() {
+        LsofInspector.verifyVolumePaths()
+        verifyForceFailureEvidence()
         let window = HistoryStatusWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
         HistoryStatusWindow.fixture = window
         setupStatusItem()
@@ -152,6 +280,7 @@ extension AppDelegate {
                     fixture.changeAt = stage < 4 ? stage : 0
                     fixture.reads = 0
                     fixture.confirmations = 0
+                    fixture.inspections = 0
                     fixture.writing = decision != "idle"
                     fixture.allowWrite = decision == "confirm"
                     fixture.submitted = []
@@ -171,13 +300,223 @@ extension AppDelegate {
                     verifyHistory(fixture.submitted == expected, "wrong unmount \(detail), recorded=\(fixture.submitted)")
                     let shouldConfirm = (stage == 0 || stage == 4) && decision != "idle"
                     verifyHistory(fixture.confirmations == (shouldConfirm ? 1 : 0), "write recheck \(detail)")
+                    let shouldInspect = stage != 1 && stage != 2
+                    verifyHistory(fixture.inspections == (shouldInspect ? 1 : 0), "stale blocker recheck \(detail)")
+                    let expectedOutcome: ManualDiskOutcome
+                    if shouldConfirm && decision == "cancel" {
+                        expectedOutcome = .canceled
+                    } else {
+                        expectedOutcome = shouldSubmit ? .ejected : .absent
+                    }
+                    while manualOperationTitle != expectedOutcome.title && Date() < deadline {
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+                    }
+                    verifyHistory(manualOperationTitle == expectedOutcome.title,
+                                  "wrong retry result \(detail), got \(manualOperationTitle ?? "nil")")
                 }
             }
         }
         verifyHistoricalMenu()
         verifyFinderTarget()
+        verifyMixedMountResults()
         verifyUpdateFocus()
         verifyBackupProtection()
+        verifySleepTransitions()
+        verifyDriveTools()
+    }
+
+    private func verifyDriveTools() {
+        let fixture = HistoryDiskFixture.self
+        let app = AppDelegate()
+        app.statusItem = statusItem
+        fixture.testingSleep = true
+        fixture.writing = false
+        fixture.changeAt = 0
+        fixture.submitted = []
+        fixture.identity = .init(session: app.diskIdentitySession, wholeDiskBSD: "disk99991",
+                                 generation: 700, mediaRegistryEntryID: 71)
+        fixture.replacement = .init(session: app.diskIdentitySession, wholeDiskBSD: "disk99991",
+                                    generation: 701, mediaRegistryEntryID: 72)
+        defer {
+            app.inspectionWindow?.close()
+            fixture.testingSleep = false
+            fixture.failedDisks = nil
+            AutoEjectPause.set(nil)
+        }
+        func volume(_ n: UInt64, generation: UInt64 = 700) -> SleepAutomaticVolumeSnapshot {
+            let drive = ExternalDrive(name: "QA SSD", url: URL(fileURLWithPath: "/Volumes/qa\(n)"),
+                                      kind: .disk, volumeUUID: nil, isTimeMachine: false)
+            return .init(drive: drive, identity: .init(wholeDiskBSD: "disk9999\(n)", generation: generation,
+                         mediaRegistryEntryID: 70 + n, mountedVolumeBSDs: ["disk9999\(n)s1"]), isEjectTarget: true)
+        }
+        func menu() -> NSMenu {
+            let menu = NSMenu()
+            app.populateMenu(menu, snapshot: .init(drives: [volume(1).drive, volume(2).drive],
+                             unmounted: [], createdAt: Date(), refreshError: nil), isRefreshing: false)
+            verifyHistory(menu.size.width < 700, "localized menu width")
+            return menu
+        }
+        func waitFor(_ message: String, until ready: () -> Bool) {
+            let end = Date().addingTimeInterval(4)
+            while !ready() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            verifyHistory(ready(), message)
+        }
+        let choices = menu().items.first { $0.title == String(localized: "Apps Using Drives") }?.submenu
+        verifyHistory(choices?.items.map(\.title) == ["/Volumes/qa1", "/Volumes/qa2"], "same-name inspection menu")
+        let originalAppearance = NSApp.appearance
+        for changed in [false, true] {
+            NSApp.appearance = NSAppearance(named: changed ? .darkAqua : .aqua)
+            fixture.reads = 0
+            fixture.changeAt = changed ? 2 : 0
+            app.inspectDriveApps(choices!.items[0])
+            let scroll = app.inspectionWindow?.contentView as? NSScrollView
+            let text = scroll?.documentView as? NSTextView
+            let expected = changed
+                ? String(localized: "The original disk is no longer available. Choose the disk from the menu.")
+                : "No blockers"
+            waitFor("inspection on changed disk \(changed)") { text?.string == expected }
+            verifyHistory(text?.isEditable == false && (scroll?.bounds.width ?? 0) >= UI.inspectionMinimumSize.width,
+                          "read-only inspection layout")
+            app.inspectionWindow?.close()
+        }
+        NSApp.appearance = originalAppearance
+        fixture.changeAt = 0
+        let options = menu().items.first { $0.title == String(localized: "Pause Auto-Eject") }?.submenu
+        verifyHistory(options?.items.map(\.tag) == [30, 60, 180], "pause choices")
+        app.changeAutoEjectPause(options!.items[0])
+        let paused = app.autoEjectPauseItem()
+        verifyHistory(AutoEjectPause.isPaused && paused.title != options?.title, "visible pause deadline")
+        DisplaySleepEject.enabled = true
+        ForcedSleepEject.enabled = true
+        LibraryAppManagement.enabled = true
+        fixture.libraryQuits = 0
+        let sleeping = AppDelegate()
+        sleeping.screensDidSleep()
+        sleeping.applyLidDiskMode(.closedForSleep)
+        sleeping.systemWillSleep()
+        verifyHistory(sleeping.currentSleepEjectTask() == nil && !ForcedSleepEject.allowsEject &&
+                      !LidCloseEject.allowsEject && fixture.libraryQuits == 0 && fixture.submitted.isEmpty,
+                      "paused automatic paths and inspection must not quit apps or eject disks")
+        let first = SleepUnmountGroupKey.physicalDisk(bsd: "disk99991", generation: 700, mediaRegistryEntryID: 71)
+        for scenario in ["replaced", "changedAtSubmission", "newSibling", "inventoryUnavailable", "confirm"] {
+            app.lastEjectAt = .distantPast
+            fixture.inventory = .init(volumes: [volume(1), volume(2)], revision: 1)
+            fixture.failedDisks = ["disk99991"]
+            fixture.submitted = []
+            fixture.writing = false
+            app.ejectAll(caller: "qa")
+            waitFor("manual eject while paused") { !app.manualDiskCommands.isBusy }
+            verifyHistory(fixture.submitted.count == 2, "manual eject must remain available")
+            let retry = menu().items.first { $0.action == #selector(retryFailedEjections(_:)) }
+            verifyHistory(retry != nil, "partial failure exposes retry")
+            fixture.failedDisks = []
+            fixture.submitted = []
+            fixture.writing = true
+            fixture.allowWrite = false
+            fixture.confirmations = 0
+            app.retryFailedEjections(retry!)
+            waitFor("cancel retry") { !app.manualDiskCommands.isBusy }
+            verifyHistory(fixture.confirmations == 1 && fixture.submitted.isEmpty, "cancel a busy retry")
+            fixture.allowWrite = true
+            fixture.changeAt = scenario == "replaced" ? 1 : 0
+            let original = volume(1, generation: scenario == "changedAtSubmission" ? 701 : 700)
+            let changed = SleepAutomaticVolumeSnapshot(drive: original.drive, identity: .init(
+                wholeDiskBSD: "disk99991", generation: 700, mediaRegistryEntryID: 71,
+                mountedVolumeBSDs: ["disk99991s1", "disk99991s2"]), isEjectTarget: true)
+            fixture.inventory = scenario == "inventoryUnavailable" ? nil :
+                .init(volumes: [scenario == "newSibling" ? changed : original, volume(2), volume(3)], revision: 2)
+            app.retryFailedEjections(retry!)
+            waitFor("retry \(scenario)") { !app.manualDiskCommands.isBusy }
+            verifyHistory(fixture.submitted == (scenario == "confirm" ? [first] : []),
+                          "retry touched a success, a replacement or an added disk")
+            let expected: ManualDiskOutcome = scenario == "confirm" ? .ejected :
+                (scenario == "inventoryUnavailable" ? .failed : .reselect)
+            verifyHistory(app.manualOperationTitle == expected.title, "retry result for \(scenario)")
+            app.retryFailedEjections(retry!)
+            verifyHistory(!app.manualDiskCommands.isBusy, "old retry action expired")
+            fixture.changeAt = 0
+        }
+        app.changeAutoEjectPause(paused.submenu!.items[0])
+        verifyHistory(!AutoEjectPause.isPaused && ForcedSleepEject.allowsEject && DisplaySleepEject.enabled &&
+                      LidCloseEject.allowsEject && LibraryAppManagement.enabled, "early resume keeps settings")
+        print("Drive tools: PASS (inspection, replaced volume, pause, manual eject, failed-only retry, resume)")
+    }
+
+    private func verifySleepTransitions() {
+        let fixture = HistoryDiskFixture.self
+        fixture.testingSleep = true
+        defer { fixture.testingSleep = false }
+        func volume(_ n: UInt64, backup: Bool = false, uuid: String? = nil) -> SleepAutomaticVolumeSnapshot {
+            let name = "QA-\(n)-\(backup)"
+            return .init(drive: ExternalDrive(name: name, url: URL(fileURLWithPath: "/Volumes/" + name),
+                         kind: .disk, volumeUUID: uuid, isTimeMachine: backup),
+                         identity: SleepDiskIdentity(wholeDiskBSD: "disk9999\(n)", generation: 700,
+                                                     mediaRegistryEntryID: 70 + n), isEjectTarget: true)
+        }
+        let a = SleepRemountTarget(wholeDiskBSD: "disk99991", physicalGeneration: 700, mediaRegistryEntryID: 71)
+        let b = SleepRemountTarget(wholeDiskBSD: "disk99992", physicalGeneration: 700, mediaRegistryEntryID: 72)
+        ExcludedVolumes.uuids = ["qa-excluded"]
+        DisplaySleepEject.enabled = true
+        LibraryAppManagement.enabled = true
+        for remaining in [true, false] {
+            let app = AppDelegate()
+            _ = app.sleepEpisodeCoordinator.recordCleanUnmountTargets([a], operationID: "prior", reason: "displaySleep")
+            let timer = app.sleepEpisodeCoordinator.wakeDidOccur(source: .screen)!
+            let protected = [volume(3), volume(3, backup: true), volume(4, uuid: "qa-excluded")]
+            fixture.inventory = .init(volumes: remaining ? protected + [volume(2)] : protected, revision: 1)
+            fixture.submitted = []
+            fixture.libraryQuits = 0
+            app.screensDidSleep()
+            let task = app.currentSleepEjectTask()
+            verifyHistory(task?.group.wait(timeout: .now() + 3) != .timedOut, "display eject did not finish")
+            // The worker leaves its group before releasing the delegate. Keep the fixture
+            // on the main thread until that block returns, including an already-cleared task.
+            let workerReturned = DispatchSemaphore(value: 0)
+            app.sleepEjectQueue.async { workerReturned.signal() }
+            verifyHistory(workerReturned.wait(timeout: .now() + 3) == .success, "display eject worker did not return")
+            let expected: [SleepUnmountGroupKey] = remaining ? [.physicalDisk(bsd: "disk99992", generation: 700, mediaRegistryEntryID: 72)] : []
+            verifyHistory(fixture.submitted == expected, "display re-sleep missed a mounted disk or touched a protected sibling")
+            verifyHistory(fixture.libraryQuits == 0, "pending remounts must not quit library apps again")
+            verifyHistory(app.sleepEpisodeCoordinator.claimRemount(timer.token) == nil &&
+                          app.autoEjectedDisks == (remaining ? [a, b] : [a]), "keep both clean targets and cancel the stale timer")
+            app.screensDidSleep()
+            verifyHistory(app.currentSleepEjectTask() == nil && fixture.submitted == expected,
+                          "a duplicate screen sleep without a wake must not reissue the eject")
+            app.sleepEpisodeCoordinator.displayDidWake()
+            let next = app.sleepEpisodeCoordinator.wakeDidOccur(source: .screen)
+            verifyHistory(next.flatMap { app.sleepEpisodeCoordinator.claimRemount($0.token) }?.disks ==
+                          (remaining ? [a, b] : [a]), "next screen wake must restore exactly the clean drives")
+        }
+        DisplaySleepEject.enabled = false
+        LibraryAppManagement.enabled = false
+        fixture.inventory = .init(volumes: [volume(1)], revision: 1)
+        for state in ["new", "card", "original", "unavailable", "empty", "commandFailed", "clear"] {
+            let app = AppDelegate()
+            app.statusItem = statusItem
+            fixture.finalMount = state
+            fixture.submitted = []
+            fixture.sleepLaunches = 0
+            fixture.alerts = []
+            fixture.icons = []
+            app.ejectAndSleep(caller: "history")
+            let end = Date().addingTimeInterval(4)
+            while Date() < end && (fixture.alerts.isEmpty || app.manualDiskCommands.isBusy) {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            let clear = state == "clear"
+            verifyHistory(fixture.submitted == [.physicalDisk(bsd: "disk99991", generation: 700, mediaRegistryEntryID: 71)],
+                          "a newly attached disk was included in the original command")
+            verifyHistory(fixture.sleepLaunches == (clear || state == "commandFailed" ? 1 : 0), "incorrect sleep launch for \(state)")
+            let title = clear ? String(localized: "All drives ejected") : String(localized: "Couldn't start sleep")
+            verifyHistory(fixture.alerts == [title], "unexpected sleep notification for \(state): \(fixture.alerts)")
+            verifyHistory(app.manualOperationTitle == (clear ? ManualDiskOutcome.ejected.title : title),
+                          "menu and final sleep outcome disagree for \(state)")
+            verifyHistory(fixture.icons.contains("checkmark.circle.fill") == clear, "premature green check for \(state)")
+            verifyHistory(!app.manualDiskCommands.isBusy && app.manualEjectAndSleepCommandInFlight == clear,
+                          "incorrect sleep reservation for \(state)")
+            if clear { _ = app.cancelArmedManualEjectAndSleep(reason: "history") }
+        }
+        print("Sleep transitions: PASS (display re-sleep, duplicate events, protected siblings, wake, 7 final sleep checks)")
     }
 
     private func verifyBackupProtection() {
@@ -399,16 +738,50 @@ extension AppDelegate {
                         let candidate = UnmountedExternal(bsdName: disk.wholeDiskBSD, displayName: "Shared", kind: .disk,
                                                           mediaRegistryEntryID: disk.mediaRegistryEntryID)
                         let command = beginManualDiskCommand(title: "QA")!
+                        autoEjectStateLock.lock()
+                        sleepEpisodeCoordinator.stageCleanUnmountTargetsForNextWake(
+                            Set(HistoryMountFixture.disks), operationID: "previous", reason: "manualEject")
+                        autoEjectStateLock.unlock()
                         startManualMount([candidate], context: command, openInFinder: open)
                         let end = Date().addingTimeInterval(3)
                         while manualDiskCommands.isBusy && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
                         let expected = present && success && open ? ["/Volumes/Shared-\(disk.mediaRegistryEntryID)"] : []
                         verifyHistory(!manualDiskCommands.isBusy && HistoryMountFixture.opened == expected,
                                       "Finder target \(disk), present=\(present), success=\(success), open=\(open)")
+                        autoEjectStateLock.lock()
+                        let staged = sleepEpisodeCoordinator.nextWakeTargets
+                        autoEjectStateLock.unlock()
+                        let remaining = HistoryMountFixture.disks.filter { $0 != disk || !present || !success }
+                        verifyHistory(staged == Set(remaining), "only a successful manual mount settles its own wake target")
                     }
                 }
             }
         }
+    }
+
+    private func verifyMixedMountResults() {
+        let disks = HistoryMountFixture.disks
+        let candidates = disks.map {
+            UnmountedExternal(bsdName: $0.wholeDiskBSD, displayName: "Shared", kind: .disk,
+                              mediaRegistryEntryID: $0.mediaRegistryEntryID)
+        }
+        HistoryMountFixture.live = [disks[0]]
+        HistoryMountFixture.succeed = true
+        let command = beginManualDiskCommand(title: "QA")!
+        startManualMount(candidates, context: command, openInFinder: false)
+        let end = Date().addingTimeInterval(3)
+        while manualDiskCommands.isBusy && Date() < end {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+        let summary = command.results.summary
+        verifyHistory(!manualDiskCommands.isBusy && summary.pending.isEmpty,
+                      "partial mount must finish after both disks settle")
+        verifyHistory(summary.succeeded == ["Shared (\(disks[0].wholeDiskBSD))"]
+                      && summary.failed == ["Shared (\(disks[1].wholeDiskBSD))"],
+                      "same-name disks must have distinct success and failure labels")
+        verifyHistory(manualOperationTitle == summary.title && summary.entries.allSatisfy {
+            manualOperationDetail?.contains("\($0.name): \($0.outcome.title)") == true
+        }, "menu and notification must identify the same disks")
     }
 
     private func verifyUpdateFocus() {

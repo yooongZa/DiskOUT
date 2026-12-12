@@ -56,6 +56,39 @@ private enum ManualDiskOperationPolicyTests {
         overlapping.record(key: "D", name: "D", outcome: .ejected)
         overlapping.record(key: "D", name: "D", outcome: .forced)
         expect(overlapping.title == ManualDiskOutcome.forced.title, "a late successful force request remains visible even when normal completed first")
+        var updates = 0
+        let batch = ManualDiskResultLedger { ledger in
+            updates += 1
+            expect(!ledger.snapshot.isEmpty, "observer can read the ledger outside its lock")
+        }
+        batch.record(key: "a", name: "Work (disk2)", outcome: .pending)
+        batch.record(key: "b", name: "Work (disk3)", outcome: .failed)
+        let waiting = batch.summary
+        batch.record(key: "a", name: "Work (disk2)", outcome: .forced)
+        batch.record(key: "a", name: "Work (disk2)", outcome: .forced)
+        batch.record(key: "a", name: "Work (disk2)", outcome: .pending)
+        expect(updates == 3, "identical and stale callbacks do not repaint the UI")
+        let completed = batch.summary
+        expect(waiting.pending == ["Work (disk2)"] && waiting.title == ManualDiskOutcome.pending.title,
+               "a late callback cannot change an already captured presentation")
+        expect(completed.failed == ["Work (disk3)"] && completed.forced == ["Work (disk2)"]
+               && completed.succeeded == completed.forced && completed.pending.isEmpty,
+               "notifications use the settled result and the same physical labels as the menu")
+        let retry = ManualDiskResultLedger()
+        let target = ManualEjectRetryTarget(path: "/Volumes/Work", name: "Work (disk4)",
+                                            identity: original, mountedVolumeBSDs: ["disk4s1"])
+        expect(target.matches(original, mountedVolumeBSDs: ["disk4s1"]), "same disk and layout")
+        expect(!target.matches(nil, mountedVolumeBSDs: ["disk4s1"]), "missing disk")
+        expect(!target.matches(original, mountedVolumeBSDs: ["disk4s1", "disk4s2"]), "new sibling")
+        retry.rememberEjectTarget(target)
+        retry.record(key: target.path, name: target.name, outcome: .failed)
+        retry.record(key: "preflight", name: target.name, outcome: .failed)
+        retry.record(key: "elsewhere", name: target.name, outcome: .pending)
+        expect(retry.failedEjectTargets.isEmpty, "wait for terminal results before allowing retry")
+        retry.record(key: "elsewhere", name: target.name, outcome: .forced)
+        expect(retry.failedEjectTargets == [target], "only failed requests with known identity can retry")
+        retry.record(key: target.path, name: target.name, outcome: .ejected)
+        expect(retry.failedEjectTargets.isEmpty, "a late success revokes the retry")
         print("ManualDiskOperationPolicyTests: PASS")
     }
 }

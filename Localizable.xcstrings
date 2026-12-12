@@ -1,6 +1,123 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Apps Using Drives": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Apps Using Drives" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "드라이브를 사용하는 앱" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ドライブを使用中のアプリ" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "查看正在使用驱动器的应用" } }
+      }
+    },
+    "Checking open files…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Checking open files…" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "열린 파일 확인 중…" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "開いているファイルを確認中…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正在检查打开的文件…" } }
+      }
+    },
+    "Open files by app and access mode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open files by app and access mode" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "앱 이름 옆에 파일을 연 방식을 표시합니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "アプリ名の横にファイルのアクセスモードを表示します。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "应用名称旁显示文件的打开方式。" } }
+      }
+    },
+    "Read access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Read access" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "읽기 전용" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "読み取り専用" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "只读" } }
+      }
+    },
+    "Write access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Write access" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "쓰기 전용" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "書き込み専用" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "只写" } }
+      }
+    },
+    "Read and write access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Read and write access" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "읽기 및 쓰기" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "読み書き" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "读写" } }
+      }
+    },
+    "Retry Failed Ejections": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Retry Failed Ejections" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "추출에 실패한 디스크만 재시도" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "取り出せなかったディスクのみ再試行" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "仅重试推出失败的磁盘" } }
+      }
+    },
+    "Pause Auto-Eject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Pause Auto-Eject" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "자동 추출 일시 정지" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "自動取り出しを一時停止" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "暂停自动推出" } }
+      }
+    },
+    "Auto-Eject Paused Until %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Auto-Eject Paused Until %@" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "%@까지 자동 추출 일시 정지" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@まで自動取り出しを一時停止中" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "自动推出已暂停至 %@" } }
+      }
+    },
+    "Resume Auto-Eject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Resume Auto-Eject" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "자동 추출 재개" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "自動取り出しを再開" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "恢复自动推出" } }
+      }
+    },
+    "30 minutes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "30 minutes" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "30분" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "30分" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "30 分钟" } }
+      }
+    },
+    "1 hour": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "1 hour" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "1시간" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "1時間" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "1 小时" } }
+      }
+    },
+    "3 hours": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "3 hours" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "3시간" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "3時間" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "3 小时" } }
+      }
+    },
     "2026 Christmas": {
       "extractionState": "manual",
       "localizations": {
@@ -2584,31 +2701,31 @@
         }
       }
     },
-    "\"%@\" is excluded from auto-eject. Toggle in the menu if you want it ejected on sleep.": {
+    "DiskOUT protects the Time Machine drive “%@” from automatic ejection. You can eject it manually from the menu.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "\"%@\" is excluded from auto-eject. Toggle in the menu if you want it ejected on sleep."
+            "value": "DiskOUT protects the Time Machine drive “%@” from automatic ejection. You can eject it manually from the menu."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "\"%@\" 디스크는 자동 추출에서 제외됨. 잠자기 시 같이 추출되길 원하면 메뉴에서 토글 OFF."
+            "value": "Time Machine 백업용 ‘%@’ 디스크는 자동 추출에서 보호됩니다. 필요하면 메뉴에서 직접 추출하세요."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「%@」は自動取り出しから除外されています。スリープ時に取り出したい場合はメニューで切り替えてください。"
+            "value": "Time Machine ドライブ「%@」は自動取り出しの対象外です。必要なときはメニューから手動で取り出してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%@”已从自动推出中排除。如需在睡眠时推出，请在菜单中切换。"
+            "value": "DiskOUT 不会自动推出 Time Machine 磁盘“%@”。如有需要，请从菜单中手动推出。"
           }
         }
       }
@@ -2933,31 +3050,31 @@
         }
       }
     },
-    "Could not inspect blocking processes": {
+    "Couldn’t check which apps are using this drive.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not inspect blocking processes"
+            "value": "Couldn’t check which apps are using this drive."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "사용 중인 프로세스를 확인하지 못함"
+            "value": "이 드라이브를 사용하는 앱을 확인하지 못했습니다."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ブロック中のプロセスを確認できませんでした"
+            "value": "このドライブを使用中のアプリを確認できませんでした。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法检查阻塞进程"
+            "value": "无法检查哪些应用正在使用此驱动器。"
           }
         }
       }
@@ -2991,31 +3108,31 @@
         }
       }
     },
-    "No blocking process found": {
+    "No open files found on this drive.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No blocking process found"
+            "value": "No open files found on this drive."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "차단 중인 프로세스를 찾지 못함"
+            "value": "이 드라이브에서 열려 있는 파일을 찾지 못했습니다."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ブロック中のプロセスは見つかりませんでした"
+            "value": "このドライブで開いているファイルは見つかりませんでした。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "未发现阻塞进程"
+            "value": "未在此驱动器上找到打开的文件。"
           }
         }
       }
@@ -3049,31 +3166,31 @@
         }
       }
     },
-    "lsof timed out": {
+    "Checking open files took too long. Please try again.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "lsof timed out"
+            "value": "Checking open files took too long. Please try again."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "lsof 진단 시간 초과"
+            "value": "열린 파일을 확인하는 데 시간이 오래 걸립니다. 다시 시도해 주세요."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "lsof がタイムアウトしました"
+            "value": "開いているファイルの確認がタイムアウトしました。もう一度お試しください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "lsof 已超时"
+            "value": "检查打开的文件超时。请重试。"
           }
         }
       }
@@ -6736,6 +6853,35 @@
           "stringUnit": {
             "state": "translated",
             "value": "磁盘当前未挂载"
+          }
+        }
+      }
+    },
+    "Eject canceled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eject canceled"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "추출 취소됨"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取り出しをキャンセルしました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消推出"
           }
         }
       }

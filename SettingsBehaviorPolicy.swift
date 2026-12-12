@@ -117,9 +117,42 @@ enum SleepEjectSettingsMigration {
     }
 }
 
+/// Evaluate at the event, even if the Mac slept through the deadline or the app relaunched.
+enum AutoEjectPause {
+    private static let key = "autoEjectPausedUntil"
+
+    enum Duration: Int, CaseIterable {
+        case halfHour = 30, hour = 60, threeHours = 180
+
+        var title: String {
+            switch self {
+            case .halfHour: return String(localized: "30 minutes")
+            case .hour: return String(localized: "1 hour")
+            case .threeHours: return String(localized: "3 hours")
+            }
+        }
+    }
+
+    static func deadline(at now: Date = Date(), in defaults: UserDefaults = .standard) -> Date? {
+        guard let end = defaults.object(forKey: key) as? Date, end > now else { return nil }
+        return end
+    }
+
+    static var isPaused: Bool { deadline() != nil }
+
+    static func set(_ duration: Duration?, at now: Date = Date(), in defaults: UserDefaults = .standard) {
+        if let duration {
+            defaults.set(now.addingTimeInterval(TimeInterval(duration.rawValue * 60)), forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
+    }
+}
+
 /// Experimental best-effort eject for IOKit-confirmed forced sleep boundaries.
 /// Fresh installs and existing users remain opted out unless they explicitly enable it.
 enum ForcedSleepEject {
+    static var allowsEject: Bool { enabled && !AutoEjectPause.isPaused }
     static let defaultsKey = "ejectOnForcedSleep"
     static let defaultEnabled = false
 

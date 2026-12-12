@@ -492,6 +492,12 @@ struct SleepEpisodeCoordinator: Sendable {
         for disk in disks { nextWake[disk] = origin }
     }
 
+    /// An explicit mount fulfilled the earlier manual eject. Never consume automatic work
+    /// or an entry for a different physical connection that happens to share the same BSD name.
+    mutating func manualMountDidSucceed(_ target: SleepRemountTarget) {
+        nextWake.removeValue(forKey: target)
+    }
+
     /// Ordered full-system wake or screen-only wake. A screen notification inside an active system
     /// sleep boundary is DarkWake and must not consume the pending target ledger.
     mutating func wakeDidOccur(source: RemountWakeBoundarySource = .system) -> RemountSchedule? {

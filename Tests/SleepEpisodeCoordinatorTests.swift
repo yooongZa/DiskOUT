@@ -39,6 +39,7 @@ private enum SleepEpisodeCoordinatorTests {
         testLateTargetDuringActiveRemountSchedulesFollowUp()
         testLateTargetAfterFinishedRemountStillSchedules()
         testManualTargetWaitsForNextWakeWithoutCancelingCurrentSchedule()
+        testManualMountClearsOnlyItsOwnStagedTarget()
         testFailedEjectAndSleepTargetRemountsAtNextWake()
         testPhysicalGenerationRemainsPartOfRemountIdentity()
         testUnknownStaleCompletionCannotInjectTargets()
@@ -564,6 +565,22 @@ private enum SleepEpisodeCoordinatorTests {
                "promotion must consume the next-wake ledger exactly once")
         expect(coordinator.claimRemount(nextSchedule!.token)?.disks == [manual],
                "the following wake must remount exactly the manually ejected target")
+    }
+
+    private static func testManualMountClearsOnlyItsOwnStagedTarget() {
+        var state = SleepEpisodeCoordinator()
+        let target = disk("disk3")
+        let replacement = disk("disk3", generation: 2)
+        let other = disk("disk4")
+        state.stageCleanUnmountTargetsForNextWake([target, other], operationID: "manual", reason: "eject")
+        state.manualMountDidSucceed(replacement)
+        expect(state.nextWakeTargets == [target, other], "a reused BSD must not clear the original request")
+        state.manualMountDidSucceed(target)
+        let schedule = state.wakeDidOccur()
+        expect(schedule.flatMap { state.claimRemount($0.token) }?.disks == [other],
+               "wake must not mount the same manually restored disk twice")
+        state.manualMountDidSucceed(other)
+        expect(state.hasRemountWork, "manual completion cannot cancel a claimed wake batch")
     }
 
     private static func testFailedEjectAndSleepTargetRemountsAtNextWake() {

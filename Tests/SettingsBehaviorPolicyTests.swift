@@ -28,6 +28,7 @@ private enum SettingsBehaviorPolicyTests {
         testShortcutStartupNormalization()
         testLegacyMigrationIsOrderIndependent()
         testForcedSleepEjectIsExplicitOptIn()
+        testTimedAutoEjectPause()
         testLibraryLedgerWaitsForEveryExactOwner()
         testLibraryLedgerConcurrentLastOwnerDrainsOnce()
         testCancelableRegistryBoundaries()
@@ -91,6 +92,26 @@ private enum SettingsBehaviorPolicyTests {
                "modern sleep value is preserved")
         expect(defaults.bool(forKey: SleepEjectSettingsMigration.lidKey) == true,
                "modern lid value is preserved")
+    }
+
+    private static func testTimedAutoEjectPause() {
+        let suite = "com.yongza.diskout.pause.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        expect(AutoEjectPause.deadline(at: start, in: defaults) == nil, "default is active")
+        ForcedSleepEject.setEnabled(true, in: defaults)
+        for (duration, seconds) in [(AutoEjectPause.Duration.halfHour, 1800.0), (.hour, 3600), (.threeHours, 10800)] {
+            AutoEjectPause.set(duration, at: start, in: defaults)
+            let end = start.addingTimeInterval(seconds)
+            expect(AutoEjectPause.deadline(at: end.addingTimeInterval(-1), in: UserDefaults(suiteName: suite)!) == end,
+                   "pause survives reopening the defaults suite")
+            expect(AutoEjectPause.deadline(at: end, in: defaults) == nil, "pause expires exactly at its deadline")
+            expect(AutoEjectPause.deadline(at: end.addingTimeInterval(3600), in: defaults) == nil, "wake after expiry")
+        }
+        AutoEjectPause.set(nil, at: start, in: defaults)
+        expect(AutoEjectPause.deadline(at: start, in: defaults) == nil, "immediate resume")
+        expect(ForcedSleepEject.isEnabled(in: defaults), "pause does not rewrite saved switches")
     }
 
     private static func testForcedSleepEjectIsExplicitOptIn() {

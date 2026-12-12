@@ -41,7 +41,7 @@ extension AppDelegate {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         for theme in [NSAppearance.Name.aqua, .darkAqua] {
             NSApp.appearance = NSAppearance(named: theme)
-            for outcome in [ManualDiskOutcome.pending, .ejected, .forced, .mounted, .absent, .failed] {
+            for outcome in [ManualDiskOutcome.pending, .ejected, .forced, .mounted, .absent, .canceled, .failed] {
                 manualOperationTitle = outcome.title
                 manualOperationDetail = "QA disk: \(outcome.title)"
                 let menu = NSMenu()
@@ -78,7 +78,7 @@ extension AppDelegate {
             window.orderOut(nil)
             try image.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("onboarding-\(theme.rawValue).png"))
         }
-        print("ManualDiskAppIntegration: PASS (entry guards, pending ownership, stale retry, sleep preflight, 12 menu states, 2 onboarding themes)")
+        print("ManualDiskAppIntegration: PASS (entry guards, pending ownership, stale retry, sleep preflight, 14 menu states, 2 onboarding themes)")
     }
 }
 
