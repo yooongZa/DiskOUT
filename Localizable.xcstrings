@@ -1,6 +1,105 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Some drives stayed mounted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Some drives stayed mounted" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "일부 드라이브만 추출됨" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "一部のドライブを取り出しました" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "仅推出了部分驱动器" } }
+      }
+    },
+    "No drives ejected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No drives ejected" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "추출한 드라이브 없음" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "取り出したドライブはありません" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "未推出任何驱动器" } }
+      }
+    },
+    "Couldn’t verify drive use": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Couldn’t verify drive use" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "사용 여부 확인 불가" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "使用状況を確認できません" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法确认使用状态" } }
+      }
+    },
+    "Disk image attached": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Disk image attached" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "디스크 이미지 사용 중" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ディスクイメージ接続中" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已连接磁盘映像" } }
+      }
+    },
+    "In use": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "In use" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "사용 중" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "使用中" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "使用中" } }
+      }
+    },
+    "Excluded from auto-eject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Excluded from auto-eject" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "자동 추출 제외" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "自動取り出しの対象外" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已排除自动推出" } }
+      }
+    },
+    "Couldn’t check attached disk images.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Couldn’t check attached disk images." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "연결된 디스크 이미지를 확인하지 못했습니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "接続中のディスクイメージを確認できませんでした。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "无法检查已连接的磁盘映像。" } }
+      }
+    },
+    "The disk images changed. Refresh to check again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The disk images changed. Refresh to check again." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "연결된 디스크 이미지가 바뀌었습니다. 새로고침해 주세요." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "接続中のディスクイメージが変わりました。更新してください。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已连接的磁盘映像有变化。请刷新。" } }
+      }
+    },
+    "A disk image is attached without a mounted volume.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "A disk image is attached without a mounted volume." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "연결된 디스크 이미지에 마운트된 볼륨이 없습니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "接続中のディスクイメージにマウント済みのボリュームがありません。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已连接的磁盘映像没有挂载的宗卷。" } }
+      }
+    },
+    "Disk image • %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Disk image • %@" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "디스크 이미지 • %@" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ディスクイメージ • %@" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "磁盘映像 • %@" } }
+      }
+    },
+    "Refresh": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Refresh" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "새로고침" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "更新" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "刷新" } }
+      }
+    },
     "Apps Using Drives": {
       "extractionState": "manual",
       "localizations": {
@@ -3978,62 +4077,22 @@
         }
       }
     },
-    "Right-click menu bar icon to eject all": {
+    "Right-click the menu bar icon to eject idle drives": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Right-click menu bar icon to eject all"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "우클릭으로 모든 드라이브 추출"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "メニューバーアイコンを右クリックで全て取り出し"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "右键点击菜单栏图标推出全部"
-          }
-        }
+        "en": { "stringUnit": { "state": "translated", "value": "Right-click the menu bar icon to eject idle drives" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "메뉴바 아이콘을 우클릭해 미사용 드라이브 추출" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "メニューバーのアイコンを右クリックして未使用のドライブを取り出す" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "右键点按菜单栏图标推出空闲驱动器" } }
       }
     },
-    "When off, right-click (and ctrl+click) opens the menu instead of ejecting all drives.": {
+    "Right-click skips drives in use and those excluded from auto-eject. Turn this off to open the menu on right-click.": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When off, right-click (and ctrl+click) opens the menu instead of ejecting all drives."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "메뉴바 아이콘을 우클릭하면 모든 외장 드라이브를 추출합니다. 끄면 드라이브를 추출하지 않고 일반 메뉴를 엽니다."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "オフのとき、右クリック (および Ctrl+クリック) はドライブを全て取り出す代わりにメニューを開きます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭时，右键（和 Ctrl+点击）将打开菜单，而不是推出所有驱动器。"
-          }
-        }
+        "en": { "stringUnit": { "state": "translated", "value": "Right-click skips drives in use and those excluded from auto-eject. Turn this off to open the menu on right-click." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "우클릭하면 사용 중이거나 자동 추출에서 제외한 드라이브는 그대로 둡니다. 이 옵션을 끄면 우클릭으로 메뉴가 열립니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "使用中のドライブと自動取り出しの対象外のドライブは取り出しません。オフにすると右クリックでメニューが開きます。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "右键点按时会跳过使用中和已排除自动推出的驱动器。关闭后，右键点按将打开菜单。" } }
       }
     },
     "Click to install": {
@@ -4558,33 +4617,13 @@
         }
       }
     },
-    "Tip: right-clicking the menu bar icon also ejects all drives.": {
+    "Eject All includes drives excluded from auto-eject. Right-clicking the menu bar icon skips them. Both leave busy drives mounted.": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tip: right-clicking the menu bar icon also ejects all drives."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "팁: 메뉴바 아이콘을 우클릭해도 모두 추출됩니다."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヒント: メニューバーアイコンを右クリックしても全て取り出せます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "提示：右键点击菜单栏图标也可推出全部。"
-          }
-        }
+        "en": { "stringUnit": { "state": "translated", "value": "Eject All includes drives excluded from auto-eject. Right-clicking the menu bar icon skips them. Both leave busy drives mounted." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "모두 추출에는 자동 추출에서 제외한 드라이브도 포함됩니다. 메뉴바 아이콘을 우클릭하면 제외 설정을 따릅니다. 두 경우 모두 사용 중인 드라이브는 그대로 둡니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "「すべて取り出す」は自動取り出しの対象外も含み、メニューバーの右クリックは対象外をスキップします。どちらも使用中のドライブは取り出しません。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "「全部推出」包含已排除自动推出的驱动器，右键点按菜单栏图标会跳过这些驱动器。两种方式都会保留使用中的驱动器。" } }
       }
     },
     "This option tries a whole-disk normal eject whenever macOS enters system sleep. Lid close and the forced-sleep experiment are controlled separately.": {
@@ -4645,33 +4684,13 @@
         }
       }
     },
-    "Every eject starts with a whole-disk normal unmount. When this setting is on, manual eject, Eject and Sleep, and lid close make one Force attempt if the disk is busy or no clean callback arrives within 2 seconds. Idle, display, and forced sleep never use Force.": {
+    "When a drive is busy or does not respond within 2 seconds, allow one force attempt for individual eject, Eject and Sleep, and lid close. Eject All and menu bar right-click never force eject.": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Every eject starts with a whole-disk normal unmount. When this setting is on, manual eject, Eject and Sleep, and lid close make one Force attempt if the disk is busy or no clean callback arrives within 2 seconds. Idle, display, and forced sleep never use Force."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "모든 추출은 물리 디스크 전체 normal unmount로 시작합니다. 이 설정이 켜져 있으면 수동 추출, ‘추출하고 잠자기’, 덮개 닫기에서 디스크가 사용 중이거나 2초 안에 clean callback이 없을 때 Force를 한 번 시도합니다. 자동 잠자기, 화면 꺼짐, 강제 잠자기에는 Force를 사용하지 않습니다."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "すべての取り出しは物理ディスク全体のnormal unmountから開始します。この設定が有効な場合、手動取り出し・「取り出してスリープ」・蓋を閉じたときに、ディスクがbusy、または2秒以内にclean callbackがない場合のみForceを1回試します。アイドル・ディスプレイ・強制スリープではForceを使用しません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所有推出都先对整个物理磁盘执行normal unmount。开启此设置后，手动推出、“推出并睡眠”和合盖在磁盘busy或2秒内未收到clean callback时尝试一次Force。空闲、仅显示器和强制睡眠不会使用Force。"
-          }
-        }
+        "en": { "stringUnit": { "state": "translated", "value": "When a drive is busy or does not respond within 2 seconds, allow one force attempt for individual eject, Eject and Sleep, and lid close. Eject All and menu bar right-click never force eject." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "개별 추출, 추출하고 잠자기, 덮개 닫기 시 드라이브가 사용 중이거나 2초 안에 응답하지 않으면 강제 추출을 한 번 시도합니다. 모두 추출과 메뉴바 우클릭에서는 강제 추출하지 않습니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "個別取り出し、取り出してスリープ、蓋を閉じる場合に、使用中または2秒以内に応答がないときは強制取り出しを1回試みます。すべて取り出す操作とメニューバーの右クリックでは強制しません。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "单独推出、推出并睡眠或合盖时，如果驱动器正忙或 2 秒内未响应，则尝试强制推出一次。全部推出或右键点按菜单栏图标时不会强制推出。" } }
       }
     },
     "Version %@ (build %@)": {

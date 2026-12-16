@@ -6,7 +6,7 @@
 //  - 잠자기 진입 시 자동 추출 + wake 시 자동 재마운트 한 쌍
 //  - DMG / sparseimage 는 자동 제외 (Chrome.dmg 같은 마운트 보호)
 //  - 전역 단축키 ⌥⌘E
-//  - 우클릭 = 모두 추출
+//  - 메뉴바 우클릭은 자동 제외 장치와 사용 중인 장치를 유지
 //  - 추출 결과 알림
 //
 
@@ -355,6 +355,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var lastManualCommandID: UUID?
     private var lastEjectAllResults: ManualDiskResultLedger?
     private var inspectionWindow: NSWindow?
+    private var inspectionTarget: DriveMenuItemPayload?
+    private weak var inspectionText: NSTextView?
+    private weak var inspectionRefresh: NSButton?
     private var manualOperationTitle: String?
     private var manualOperationDetail: String?
     private weak var manualOperationMenuItem: NSMenuItem?
@@ -1113,14 +1116,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
         if isRightClick || isCtrlLeftClick {
             log.info("RIGHTCLICK on status item enabled=\(SettingsStore.rightClickEjectEnabled, privacy: .public)")
-            // 사용자가 우클릭=즉시추출을 끈 경우엔 메뉴를 띄운다 (좌클릭과 동일 동작).
+            // 우클릭 추출이 꺼져 있으면 좌클릭처럼 메뉴를 띄운다.
             // 실수 우클릭으로 작업 중인 외장이 한꺼번에 빠지는 사고 방지.
             guard SettingsStore.rightClickEjectEnabled else {
                 showStatusMenu()
                 return
             }
             // 별도 ack 플래시 없음 — ejectAll 이 즉시 진행 플래시(회전 화살표)를 띄운다.
-            ejectAll(caller: "rightclick")
+            ejectAll(caller: "rightclick", scope: .quick)
             return
         }
 
@@ -1372,6 +1375,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             menu.addItem(item)
             manualOperationMenuItem = item
             if let results = lastEjectAllResults, !manualDiskCommands.isBusy {
+                let summary = results.summary
+                if !summary.kept.isEmpty {
+                    for line in summary.details {
+                        let resultItem = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+                        resultItem.isEnabled = false
+                        resultItem.indentationLevel = 1
+                        menu.addItem(resultItem)
+                    }
+                }
                 let retryTargets = results.failedEjectTargets
                 if !retryTargets.isEmpty {
                     let retry = NSMenuItem(title: String(localized: "Retry Failed Ejections"),
@@ -1467,7 +1479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             ejectAllItem.isEnabled = !isRefreshing
             // 우클릭 안내는 tooltip 으로 — 우클릭 즉시 추출을 켠 경우에만 의미가 있다.
             if SettingsStore.rightClickEjectEnabled {
-                ejectAllItem.toolTip = String(localized: "Tip: right-clicking the menu bar icon also ejects all drives.")
+                ejectAllItem.toolTip = String(localized: "Eject All includes drives excluded from auto-eject. Right-clicking the menu bar icon skips them. Both leave busy drives mounted.")
             }
             menu.addItem(ejectAllItem)
 
@@ -2158,8 +2170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// window invalidates an outstanding result, including a result for a reused mount path.
     @objc private func inspectDriveApps(_ sender: NSMenuItem) {
         guard let payload = sender.representedObject as? DriveMenuItemPayload,
-              let expected = payload.identity else { return }
-        let path = payload.url.path
+              payload.identity != nil else { return }
         inspectionWindow?.close()
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: UI.inspectionSize),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -2173,20 +2184,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         text.isSelectable = true
         text.font = .systemFont(ofSize: UI.bodySize)
         text.textContainerInset = NSSize(width: UI.spacing, height: UI.spacing)
-        text.string = String(localized: "Checking open files…")
-        window.contentView = scroll
+        let refresh = NSButton(title: String(localized: "Refresh"), target: self,
+                               action: #selector(refreshDriveApps(_:)))
+        refresh.keyEquivalent = "r"
+        refresh.keyEquivalentModifierMask = .command
+        let view = NSView()
+        window.contentView = view
+        for child in [scroll, refresh] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(child)
+        }
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            refresh.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: UI.rowSpacing),
+            refresh.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -UI.spacing),
+            refresh.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -UI.rowSpacing)
+        ])
         window.center()
         inspectionWindow = window
+        inspectionTarget = payload
+        inspectionText = text
+        inspectionRefresh = refresh
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak window] in
+        refreshDriveApps(refresh)
+    }
+
+    @objc private func refreshDriveApps(_ sender: NSButton) {
+        guard sender === inspectionRefresh, sender.isEnabled, let window = inspectionWindow,
+              let payload = inspectionTarget, let expected = payload.identity, let text = inspectionText else { return }
+        let path = payload.url.path
+        sender.isEnabled = false
+        text.string = String(localized: "Checking open files…")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak window, weak sender] in
             guard let self else { return }
             let report = expected.matches(self.capturedManualIdentity(at: path))
                 ? LsofInspector.report(volumePath: path) : nil
-            DispatchQueue.main.async { [weak window] in
-                guard let window, window === self.inspectionWindow, window.isVisible else { return }
+            DispatchQueue.main.async { [weak window, weak sender] in
+                guard let window, window === self.inspectionWindow, window.isVisible,
+                      let sender, sender === self.inspectionRefresh else { return }
                 if let report, expected.matches(self.capturedManualIdentity(at: path)) {
                     text.string = report
+                    sender.isEnabled = true
                 } else {
                     text.string = String(localized: "The original disk is no longer available. Choose the disk from the menu.")
                 }
@@ -2252,7 +2293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         setPersistentIcon(symbol: symbol)
     }
 
-    private func beginManualDiskCommand(title: String) -> ManualDiskCommandContext? {
+    private func beginManualDiskCommand(title: String, batchScope: ManualBatchScope? = nil) -> ManualDiskCommandContext? {
         precondition(Thread.isMainThread)
         automaticRemountCommandGate.lock()
         manualEjectAndSleepLock.lock()
@@ -2276,7 +2317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         lastManualCommandID = token
         lastEjectAllResults = nil
         setManualOperationStatus(title)
-        let results = ManualDiskResultLedger { [weak self] ledger in
+        let results = ManualDiskResultLedger(batchScope: batchScope) { [weak self] ledger in
             DispatchQueue.main.async {
                 guard let self, self.lastManualCommandID == token else { return }
                 let summary = ledger.summary
@@ -2413,7 +2454,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         ejectAll(caller: "retryFailed", retrying: previous)
     }
 
-    private func ejectAll(caller: String, retrying previous: ManualDiskResultLedger? = nil) {
+    private func ejectAll(caller: String, scope: ManualBatchScope = .all,
+                          retrying previous: ManualDiskResultLedger? = nil) {
         dismissCharacterAnnouncementForDiskAction()
         let retryTargets = previous?.failedEjectTargets
         guard retryTargets?.isEmpty != true else { return }
@@ -2424,21 +2466,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             flashIcon(symbol: "circle.dashed", duration: 0.3)
             return
         }
-        guard let context = beginManualDiskCommand(title: String(localized: "Ejecting…")) else { return }
-        // Narrow the retry before checking writes. A path that has changed hands must not
-        // become eligible again while the confirmation dialog is open.
+        guard let context = beginManualDiskCommand(title: String(localized: "Ejecting…"),
+                                                   batchScope: previous?.batchScope ?? scope) else { return }
+        // Only the original media are eligible. Check use per disk on the worker
+        // after capturing the mounted siblings, before any request can be sent.
         let selected = retryTargets?.filter { $0.identity.matches(capturedManualIdentity(at: $0.path)) }
-        let writing = selected?.contains {
-            writingPhysicalBSDs.contains($0.identity.wholeDiskBSD) || isWritingVolume(URL(fileURLWithPath: $0.path))
-        } ?? !writingPhysicalBSDs.isEmpty
-        if writing,
-           !confirmEjectWhileWriting(title: String(localized: "An external disk is being written to")) {
-            lastEjectAllResults = previous
-            log.notice("EJECT(\(caller, privacy: .public)) cancelled by user — disk(s) busy (writing)")
-            context.results.record(key: "cancel", name: String(localized: "External drives"), outcome: .canceled)
-            finishManualDiskCommand(context)
-            return
-        }
         lastEjectAllResults = context.results
         if let retryTargets, let selected {
             for missing in retryTargets where !selected.contains(missing) {
@@ -2465,6 +2497,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 let summary = context.results.summary
                 self?.notifyResult(summary, isRetry: selected != nil)
                 self?.finishManualDiskCommand(context)
+                if !summary.kept.isEmpty {
+                    self?.presentManualDiskResult(summary)
+                    return
+                }
                 if summary.pending.isEmpty && !summary.reselect.isEmpty {
                     self?.setPersistentIcon(symbol: "exclamationmark.circle.fill")
                     return
@@ -3403,6 +3439,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let title: String
         let archived: Bool
         let kind: AppNotificationKind
+        if !result.kept.isEmpty {
+            notify(title: result.title, body: result.details.joined(separator: "\n"),
+                   archived: true, kind: failure.isEmpty ? .info : .failure)
+            return
+        }
         if !result.reselect.isEmpty && failure.isEmpty {
             title = ManualDiskOutcome.reselect.title
             archived = true
@@ -3531,6 +3572,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             decision.blockedTargetIndices.contains($0) ? candidates[$0] : nil
         }
         return (kept, decision.skippedTargetCount, blocked)
+    }
+
+    /// No disk command is issued by this phase. A handle on an image filesystem
+    /// will not appear in lsof on its backing volume, even when mounted beneath it.
+    private func manualBatchHolds(in snapshot: SleepAutomaticInventorySnapshot, scope: ManualBatchScope,
+                                  deadline: Date) -> [String: ManualDiskOutcome] {
+        let first = DiskIOMonitor.shared.manualSample()
+        let images = DiskImages.inventory()
+        var observations = snapshot.volumes.map { volume -> ManualVolumeUse in
+            let drive = volume.drive
+            let path = drive.url.path
+            let mapping = physicalWholeDiskResolution(forVolumeURL: drive.url)
+            let protected = ExcludedVolumes.isExcluded(drive.volumeUUID) || drive.isTimeMachine
+            let use: ManualDiskOutcome?
+            if scope == .quick && protected {
+                use = nil
+            } else if let images, mapping.isComplete, deadline.timeIntervalSinceNow > 0 {
+                if !images.attached(to: path).isEmpty {
+                    use = .attachedImage
+                } else if !mapping.disks.isDisjoint(with: first.recent) {
+                    use = .inUse
+                } else {
+                    use = LsofInspector.fileUse(at: path, timeout: min(3, max(0, deadline.timeIntervalSinceNow)))
+                }
+            } else {
+                use = .unchecked
+            }
+            return ManualVolumeUse(whole: volume.identity.wholeDiskBSD,
+                                   backing: mapping.isComplete ? mapping.disks : nil,
+                                   protected: protected, use: use)
+        }
+        // A disk image can attach while another volume's file handles are being checked.
+        // Its mount point may live elsewhere and need not change the host's DA siblings.
+        if observations.contains(where: { $0.use == nil && !(scope == .quick && $0.protected) }) {
+            let currentImages = DiskImages.inventory()
+            for (index, volume) in snapshot.volumes.enumerated() where observations[index].use == nil {
+                if let currentImages {
+                    if !currentImages.attached(to: volume.drive.url.path).isEmpty {
+                        observations[index].use = .attachedImage
+                    }
+                } else {
+                    observations[index].use = .unchecked
+                }
+            }
+        }
+        let latest = DiskIOMonitor.shared.manualSample()
+        var held: [String: ManualDiskOutcome] = [:]
+        for whole in Set(observations.map(\.whole)) {
+            held[whole] = ManualVolumeUse.holdReason(whole: whole, scope: scope, volumes: observations,
+                                                    first: first, latest: latest)
+        }
+        return held
     }
 
     /// Manual/power-off whole-disk unmount. background thread 에서 호출하라.
@@ -3760,17 +3853,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                                physicalGeneration: candidate.identity?.generation,
                                mediaRegistryEntryID: candidate.identity?.mediaRegistryEntryID,
                                mountedVolumeBSDs: candidate.identity?.mountedVolumeBSDs,
-                               enforceProtectionClosure: applyExcludeFilter)
+                               enforceProtectionClosure: applyExcludeFilter || manualResults?.batchScope == .quick)
         }
         let effectiveForceFallback: Bool
         var requests: [SleepUnmountRequest]
         var forcedBackingByRequestKey: [SleepUnmountGroupKey: Set<String>] = [:]
         switch mode {
         case .established:
-            effectiveForceFallback = forceFallbackOverride
+            effectiveForceFallback = manualResults?.batchScope == nil && (forceFallbackOverride
                 ?? trigger.effectiveForceFallback(
                     masterEnabled: SettingsStore.forceFallbackEnabled
-                )
+                ))
             requests = SleepUnmountPolicy.requests(
                 for: targets,
                 forceFallback: effectiveForceFallback
@@ -3817,6 +3910,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             }
         }
         let labelsByRequest = SleepUnmountBatchPresentationPolicy.labelsByRequest(requests)
+        if let manualResults, let scope = manualResults.batchScope, !requests.isEmpty {
+            let holds = manualBatchHolds(in: sleepSnapshot, scope: scope, deadline: operationDeadline)
+            requests.removeAll { request in
+                let reason: ManualDiskOutcome?
+                if let whole = request.wholeDiskBSD { reason = holds[whole] } else { reason = .unchecked }
+                guard let reason else { return false }
+                let labels = labelsByRequest[request.key] ?? request.targets.map(\.name)
+                for (target, label) in zip(request.targets, labels) {
+                    manualResults.record(key: target.volumePath, name: label, outcome: reason)
+                }
+                log.notice("cycle \(operationID, privacy: .public) batch kept \(request.wholeDiskBSD ?? "-", privacy: .public) reason=\(String(describing: reason), privacy: .public)")
+                return true
+            }
+        }
         if let manualResults, !applyExcludeFilter, expectedManualIdentity == nil, manualAttemptStartedAtNanoseconds == nil {
             for request in requests {
                 guard let disk = Self.manualIdentity(for: request), let siblings = request.mountedVolumeBSDs else { continue }
@@ -4092,6 +4199,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     if let generation = reconnectBatch?.lidGeneration ?? lidGeneration {
                         return { forced, submission in
                             self.authorizeLidSubmission(generation, forced: forced, submission: submission)
+                        }
+                    }
+                    if manualResults?.batchScope != nil {
+                        return { forced, submission in
+                            guard !forced else { return .denied("batch eject cannot join a force request") }
+                            submission()
+                            return .submitted
                         }
                     }
                     if let forced = forcedSubmissionAuthorizer(for: request) { return forced }
@@ -7509,7 +7623,7 @@ private enum SettingsStore {
         set { UserDefaults.standard.set(newValue, forKey: Key.forceFallbackEnabled) }
     }
 
-    /// 메뉴바 아이콘 우클릭(또는 ctrl+좌클릭) 시 즉시 모두 추출. default ON (기존 동작 유지).
+    /// 메뉴바 아이콘 우클릭(또는 ctrl+좌클릭) 시 자동 제외·사용 중인 디스크를 건너뛴다. 기본값은 ON.
     /// OFF 면 우클릭도 메뉴를 띄움 — 실수로 작업 중인 외장이 빠지는 사고 방지용 opt-out.
     static var rightClickEjectEnabled: Bool {
         get { bool(for: Key.rightClickEjectEnabled, default: true) }
@@ -7904,7 +8018,7 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
         displaySleepToggle = checkbox(title: String(localized: "Eject on display sleep (experimental)"), action: #selector(toggleDisplaySleepEject(_:)))
         libraryAppToggle = checkbox(title: String(localized: "Quit Music/Photos before sleep"), action: #selector(toggleLibraryAppManagement(_:)))
         forceFallbackToggle = checkbox(title: String(localized: "Allow Force Unmount"), action: #selector(toggleForceFallback(_:)))
-        rightClickEjectToggle = checkbox(title: String(localized: "Right-click menu bar icon to eject all"),
+        rightClickEjectToggle = checkbox(title: String(localized: "Right-click the menu bar icon to eject idle drives"),
                                          action: #selector(toggleRightClickEject(_:)))
 
         sleepToggle.toolTip = String(localized: "This option tries a whole-disk normal eject whenever macOS enters system sleep. Lid close and the forced-sleep experiment are controlled separately.")
@@ -7913,8 +8027,8 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
             settingRow(forcedSleepToggle, description: String(localized: "When enabled, this best-effort option applies to every forced sleep confirmed by IOKit. DiskOUT briefly holds sleep and requests one normal eject only for physical disks confirmed idle. Active or uncertain disks are left untouched. It never force-unmounts or retries; sleep continues when the short limit is reached.")),
             settingRow(displaySleepToggle, description: String(localized: "Also eject when only the display goes to sleep — for Macs set to never sleep.")),
             settingRow(libraryAppToggle, description: String(localized: "Auto-quit Music and Photos before sleep, relaunch on wake. Useful when libraries are on external drives.")),
-            settingRow(forceFallbackToggle, description: String(localized: "Every eject starts with a whole-disk normal unmount. When this setting is on, manual eject, Eject and Sleep, and lid close make one Force attempt if the disk is busy or no clean callback arrives within 2 seconds. Idle, display, and forced sleep never use Force.")),
-            settingRow(rightClickEjectToggle, description: String(localized: "When off, right-click (and ctrl+click) opens the menu instead of ejecting all drives.")),
+            settingRow(forceFallbackToggle, description: String(localized: "When a drive is busy or does not respond within 2 seconds, allow one force attempt for individual eject, Eject and Sleep, and lid close. Eject All and menu bar right-click never force eject.")),
+            settingRow(rightClickEjectToggle, description: String(localized: "Right-click skips drives in use and those excluded from auto-eject. Turn this off to open the menu on right-click.")),
         ])
         advancedDiskOptions.isHidden = true
         let advanced = NSButton(title: String(localized: "More Eject Options"), target: self,
@@ -9138,15 +9252,58 @@ private enum LsofInspector {
     private static let maxProcesses = 5
     private static let maxFiles = 5
 
+    // Display-only. Never expand quit-and-retry to apps using a different mounted filesystem.
     static func report(volumePath: String) -> String {
-        let inspection = inspect(volumePath: volumePath)
-        guard !inspection.processes.isEmpty else { return inspection.diagnostic }
-        return report(for: inspection.processes, volumePath: volumePath)
+        let images = DiskImages.inventory()?.attached(to: volumePath)
+        let roots = Set((images ?? []).flatMap { $0.mounts.keys }).subtracting([volumePath]).sorted()
+        let direct = inspectFiles(volumePath: volumePath, timeout: 3)
+        var sections: [String] = []
+        if !direct.processes.isEmpty {
+            sections.append(report(for: direct.processes, volumePath: volumePath))
+        } else if images?.isEmpty != false || direct.unknown {
+            sections.append(direct.diagnostic)
+        }
+        let deadline = Date().addingTimeInterval(5)
+        for root in roots {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else {
+                sections.append(String(localized: "Checking open files took too long. Please try again."))
+                break
+            }
+            let files = inspectFiles(volumePath: root, timeout: min(3, remaining))
+            let label = URL(fileURLWithPath: root).lastPathComponent
+            let heading = String(localized: "Disk image • \(label)")
+            let details = files.processes.isEmpty ? files.diagnostic : report(for: files.processes, volumePath: root)
+            sections.append(heading + "\n" + details)
+        }
+        if let images {
+            if images.contains(where: { $0.mounts.isEmpty }) {
+                sections.append(String(localized: "A disk image is attached without a mounted volume."))
+            }
+            if DiskImages.inventory()?.attached(to: volumePath) != images {
+                return String(localized: "The disk images changed. Refresh to check again.")
+            }
+        } else {
+            sections.append(String(localized: "Couldn’t check attached disk images."))
+        }
+        log.info("drive inspection: direct=\(direct.processes.count, privacy: .public) imageVolumes=\(roots.count, privacy: .public)")
+        return sections.joined(separator: "\n\n")
+    }
+
+    static func fileUse(at path: String, timeout: TimeInterval) -> ManualDiskOutcome? {
+        let files = inspectFiles(volumePath: path, timeout: timeout)
+        if !files.processes.isEmpty { return .inUse }
+        return files.unknown ? .unchecked : nil
     }
 
     static func report(for processes: [BlockingProcess], volumePath: String) -> String {
         let heading = String(localized: "Open files by app and access mode")
-        let groups = processes.map { process in
+        // A foreground app such as Photos should be visible above lengthy helper file lists.
+        let apps = Set(processes.compactMap { process in
+            NSRunningApplication(processIdentifier: process.pid)?.activationPolicy == .regular ? process.pid : nil
+        })
+        let ordered = processes.filter { apps.contains($0.pid) } + processes.filter { !apps.contains($0.pid) }
+        let groups = ordered.map { process in
             let title = [process.processSummary, process.openMode].compactMap { $0 }.joined(separator: "  ·  ")
             let paths = process.openFiles.map { "    " + displayPath($0, volumePath: volumePath) }
             return ([title] + paths).joined(separator: "\n")
@@ -9155,11 +9312,17 @@ private enum LsofInspector {
     }
 
     static func inspect(volumePath: String) -> (processes: [BlockingProcess], diagnostic: String) {
+        let files = inspectFiles(volumePath: volumePath, timeout: 3)
+        return (files.processes, files.diagnostic)
+    }
+
+    private static func inspectFiles(volumePath: String, timeout: TimeInterval)
+        -> (processes: [BlockingProcess], diagnostic: String, unknown: Bool) {
         let result = ProcessRunner.run(executable: "/usr/sbin/lsof",
-                                       arguments: ["-nP", "-w", "-Fpcfan", "--", volumePath],
-                                       timeout: 3.0)
+                                       arguments: ["-nP", "-Fpcfan", "--", volumePath],
+                                       timeout: timeout)
         if result.timedOut {
-            return ([], String(localized: "Checking open files took too long. Please try again."))
+            return ([], String(localized: "Checking open files took too long. Please try again."), true)
         }
 
         let processes = parse(result.stdout, volumePath: volumePath)
@@ -9176,14 +9339,14 @@ private enum LsofInspector {
             if !files.isEmpty {
                 lines.append(String(localized: "Open files: \(files)"))
             }
-            return (processes, lines.joined(separator: "\n"))
+            return (processes, lines.joined(separator: "\n"), false)
         }
 
-        if result.success || isNoMatchResult(result) {
-            return ([], String(localized: "No open files found on this drive."))
+        if isNoMatchResult(result) {
+            return ([], String(localized: "No open files found on this drive."), false)
         }
 
-        return ([], "\(String(localized: "Couldn’t check which apps are using this drive."))\n\(String(localized: "Full Disk Access may be needed"))")
+        return ([], "\(String(localized: "Couldn’t check which apps are using this drive."))\n\(String(localized: "Full Disk Access may be needed"))", true)
     }
 
     private static func parse(_ data: Data, volumePath: String) -> [BlockingProcess] {
@@ -9299,7 +9462,12 @@ private enum DiskUtilInfo {
 /// 마운트된 DMG/sparseimage/CoreSimulator 같은 disk image 는 외장 디스크처럼 보일 수 있음.
 /// 잘못 처리 시 "Chrome 설치 중인데 DMG 가 빠짐" 같은 사고 발생.
 private enum DiskImages {
-    static func mountedPathsOrNil(timeout: TimeInterval? = 1.0) -> Set<String>? {
+    static func inventory() -> DriveImageIndex? {
+        guard let data = imageData(timeout: 2) else { return nil }
+        return DriveImageIndex(plist: data)
+    }
+
+    private static func imageData(timeout: TimeInterval?) -> Data? {
         let result = ProcessRunner.run(executable: "/usr/bin/hdiutil",
                                        arguments: ["info", "-plist"],
                                        timeout: timeout)
@@ -9307,8 +9475,13 @@ private enum DiskImages {
             log.error("hdiutil info failed: \(result.errorMessage ?? "?", privacy: .public)")
             return nil
         }
+        return result.stdout
+    }
+
+    static func mountedPathsOrNil(timeout: TimeInterval? = 1.0) -> Set<String>? {
+        guard let data = imageData(timeout: timeout) else { return nil }
         guard let plist = try? PropertyListSerialization
-                .propertyList(from: result.stdout, format: nil) as? [String: Any],
+                .propertyList(from: data, format: nil) as? [String: Any],
               let images = plist["images"] as? [[String: Any]]
         else { return [] }
 
@@ -11682,6 +11855,13 @@ final class DiskIOMonitor {
             if wasRunning {
                 log.notice("DiskIOMonitor: stopped")
             }
+        }
+    }
+
+    /// A manual check must not reset the timer, the activity indicator or a sleep baseline.
+    func manualSample() -> ManualActivitySample {
+        queue.sync {
+            ManualActivitySample(counters: Self.externalIOByDisk().io, recent: lastReadingSet.union(lastWritingSet))
         }
     }
 

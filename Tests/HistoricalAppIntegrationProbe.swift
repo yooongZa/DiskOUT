@@ -76,6 +76,30 @@ private enum HistoryDiskFixture {
     static var allowWrite = false
     static var confirmations = 0
     static var inspections = 0
+    static var imageAttached = false
+    static var attachDuringQuery = false
+    static var busyVolume = ""
+    static var ioActive = Set<String>()
+    static var filesChecked = 0
+    static var sample: ManualActivitySample {
+        .init(counters: ["qa1": (0, 0), "qa2": (0, 0), "qa3": (0, 0)], recent: ioActive)
+    }
+    static var images: DriveImageIndex? {
+        let entry: [String: Any] = ["image-path": "/Volumes/qa1/Library.sparsebundle",
+            "system-entities": [["mount-point": "/Volumes/qa1/Photos_SD", "dev-entry": "/dev/disk90000"]]]
+        let data = try! PropertyListSerialization.data(fromPropertyList: ["images": imageAttached ? [entry] : []],
+                                                       format: .binary, options: 0)
+        return DriveImageIndex(plist: data)
+    }
+    static func openFiles(_ path: String) -> ([BlockingProcess], String, Bool) {
+        filesChecked += 1
+        if attachDuringQuery { imageAttached = true }
+        if path == busyVolume || path == "/Volumes/qa1/Photos_SD" {
+            return ([BlockingProcess(pid: 999900, command: "FixturePhotos",
+                        openFiles: [path + "/Library/Photo.jpg"], access: ["r"])], "", false)
+        }
+        return ([], "No blockers", false)
+    }
     static var submitted: [SleepUnmountGroupKey] = []
     static var failedDisks: Set<String>?
     static var inventory: SleepAutomaticInventorySnapshot?
@@ -102,6 +126,10 @@ private enum HistoryDiskFixture {
 extension AppDelegate {
     private func historyUnmount(_ requests: [SleepUnmountRequest], attempt: EjectAndSleepAttemptID?,
                                 results: ManualDiskResultLedger?) -> SleepEjectBatchResult {
+        if let scope = results?.batchScope {
+            verifyHistory(requests.allSatisfy { !$0.allowsForceFallback && $0.enforceProtectionClosure == (scope == .quick) },
+                          "safe batch must never force, including retry")
+        }
         HistoryDiskFixture.submitted.append(contentsOf: requests.map(\.key))
         if let failed = HistoryDiskFixture.failedDisks {
             let labels = SleepUnmountBatchPresentationPolicy.labelsByRequest(requests)
@@ -369,14 +397,31 @@ extension AppDelegate {
             fixture.reads = 0
             fixture.changeAt = changed ? 2 : 0
             app.inspectDriveApps(choices!.items[0])
-            let scroll = app.inspectionWindow?.contentView as? NSScrollView
-            let text = scroll?.documentView as? NSTextView
+            let text = app.inspectionText
+            let scroll = text?.enclosingScrollView
             let expected = changed
                 ? String(localized: "The original disk is no longer available. Choose the disk from the menu.")
                 : "No blockers"
             waitFor("inspection on changed disk \(changed)") { text?.string == expected }
             verifyHistory(text?.isEditable == false && (scroll?.bounds.width ?? 0) >= UI.inspectionMinimumSize.width,
                           "read-only inspection layout")
+            if !changed {
+                let button = app.inspectionRefresh!
+                verifyHistory(button.isEnabled && button.keyEquivalent == "r", "refresh is available")
+                fixture.imageAttached = true
+                let previousCount = fixture.filesChecked
+                app.refreshDriveApps(button)
+                app.refreshDriveApps(button)
+                waitFor("nested image refresh") { button.isEnabled }
+                verifyHistory(text?.string.contains("Photos_SD") == true && text?.string.contains("FixturePhotos") == true &&
+                              text?.string.contains("Library/Photo.jpg") == true && fixture.filesChecked == previousCount + 2,
+                              "one refresh includes application, relative file and mounted image")
+                fixture.imageAttached = false
+                app.refreshDriveApps(button)
+                waitFor("cleared image") { button.isEnabled && text?.string == "No blockers" }
+            } else {
+                verifyHistory(app.inspectionRefresh?.isEnabled == false, "stale drive cannot refresh")
+            }
             app.inspectionWindow?.close()
         }
         NSApp.appearance = originalAppearance
@@ -398,12 +443,47 @@ extension AppDelegate {
                       !LidCloseEject.allowsEject && fixture.libraryQuits == 0 && fixture.submitted.isEmpty,
                       "paused automatic paths and inspection must not quit apps or eject disks")
         let first = SleepUnmountGroupKey.physicalDisk(bsd: "disk99991", generation: 700, mediaRegistryEntryID: 71)
-        for scenario in ["replaced", "changedAtSubmission", "newSibling", "inventoryUnavailable", "confirm"] {
+        let second = SleepUnmountGroupKey.physicalDisk(bsd: "disk99992", generation: 700, mediaRegistryEntryID: 72)
+        for scenario in ["excluded", "allIncludesExcluded", "open", "readWrite", "image", "lateImage", "both", "neither"] {
+            app.lastEjectAt = .distantPast
+            let original = volume(1)
+            let drive = ExternalDrive(name: "Card", url: original.drive.url, kind: .sdCard,
+                                      volumeUUID: "test-card", isTimeMachine: false)
+            fixture.inventory = .init(volumes: [.init(drive: drive, identity: original.identity, isEjectTarget: true),
+                                               volume(2)], revision: 1)
+            fixture.failedDisks = []
+            fixture.confirmations = 0
+            fixture.submitted = []
+            fixture.imageAttached = scenario == "image"
+            fixture.attachDuringQuery = scenario == "lateImage"
+            fixture.busyVolume = scenario == "open" ? "/Volumes/qa1" : ""
+            fixture.ioActive = scenario == "both" ? ["qa1", "qa2"] : (scenario == "readWrite" ? ["qa1"] : [])
+            ExcludedVolumes.setExcluded(["excluded", "allIncludesExcluded"].contains(scenario), for: "test-card")
+            let all = scenario == "allIncludesExcluded"
+            app.ejectAll(caller: all ? "menu" : "rightclick", scope: all ? .all : .quick)
+            waitFor("safe batch \(scenario)") { !app.manualDiskCommands.isBusy }
+            let full = all || scenario == "neither"
+            let expected = full ? [first,second] : (scenario == "both" ? [] : [second])
+            verifyHistory(fixture.confirmations == 0 && fixture.submitted == expected,
+                          "selective submission \(scenario): \(fixture.submitted)")
+            let result = app.lastEjectAllResults!.summary
+            verifyHistory(result.failed.isEmpty && result.succeeded.count == expected.count &&
+                          result.kept.count == 2 - expected.count, "distinct results \(scenario)")
+            if !full {
+                let reason: ManualDiskOutcome = scenario == "excluded" ? .excluded :
+                    (["image", "lateImage"].contains(scenario) ? .attachedImage : .inUse)
+                verifyHistory(result.kept.allSatisfy { $0.outcome == reason }, "hold reason \(scenario)")
+                let titles = menu().items.map(\.title)
+                verifyHistory(result.details.allSatisfy(titles.contains), "visible drive results \(scenario)")
+            }
+        }
+        for scenario in ["replaced", "changedAtSubmission", "newSibling", "inventoryUnavailable", "busy", "confirm"] {
             app.lastEjectAt = .distantPast
             fixture.inventory = .init(volumes: [volume(1), volume(2)], revision: 1)
             fixture.failedDisks = ["disk99991"]
             fixture.submitted = []
             fixture.writing = false
+            fixture.ioActive = []
             app.ejectAll(caller: "qa")
             waitFor("manual eject while paused") { !app.manualDiskCommands.isBusy }
             verifyHistory(fixture.submitted.count == 2, "manual eject must remain available")
@@ -411,13 +491,8 @@ extension AppDelegate {
             verifyHistory(retry != nil, "partial failure exposes retry")
             fixture.failedDisks = []
             fixture.submitted = []
-            fixture.writing = true
-            fixture.allowWrite = false
+            fixture.ioActive = scenario == "busy" ? ["qa1"] : []
             fixture.confirmations = 0
-            app.retryFailedEjections(retry!)
-            waitFor("cancel retry") { !app.manualDiskCommands.isBusy }
-            verifyHistory(fixture.confirmations == 1 && fixture.submitted.isEmpty, "cancel a busy retry")
-            fixture.allowWrite = true
             fixture.changeAt = scenario == "replaced" ? 1 : 0
             let original = volume(1, generation: scenario == "changedAtSubmission" ? 701 : 700)
             let changed = SleepAutomaticVolumeSnapshot(drive: original.drive, identity: .init(
@@ -429,9 +504,10 @@ extension AppDelegate {
             waitFor("retry \(scenario)") { !app.manualDiskCommands.isBusy }
             verifyHistory(fixture.submitted == (scenario == "confirm" ? [first] : []),
                           "retry touched a success, a replacement or an added disk")
-            let expected: ManualDiskOutcome = scenario == "confirm" ? .ejected :
-                (scenario == "inventoryUnavailable" ? .failed : .reselect)
-            verifyHistory(app.manualOperationTitle == expected.title, "retry result for \(scenario)")
+            let expected: ManualDiskOutcome = scenario == "confirm" ? .ejected : (scenario == "busy" ? .inUse :
+                (scenario == "inventoryUnavailable" ? .failed : .reselect))
+            verifyHistory(app.lastEjectAllResults?.snapshot.first?.outcome == expected && fixture.confirmations == 0,
+                          "retry result for \(scenario)")
             app.retryFailedEjections(retry!)
             verifyHistory(!app.manualDiskCommands.isBusy, "old retry action expired")
             fixture.changeAt = 0
@@ -439,7 +515,7 @@ extension AppDelegate {
         app.changeAutoEjectPause(paused.submenu!.items[0])
         verifyHistory(!AutoEjectPause.isPaused && ForcedSleepEject.allowsEject && DisplaySleepEject.enabled &&
                       LidCloseEject.allowsEject && LibraryAppManagement.enabled, "early resume keeps settings")
-        print("Drive tools: PASS (inspection, replaced volume, pause, manual eject, failed-only retry, resume)")
+        print("Drive tools: PASS (image lookup, refresh, replaced volume, pause, 8 selective batches, failed-only retry, resume)")
     }
 
     private func verifySleepTransitions() {

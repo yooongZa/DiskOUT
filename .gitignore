@@ -1,6 +1,14 @@
 # macOS
 .DS_Store
 
+# 홈페이지 검사와 배포 도구가 만드는 로컬 파일
+/.playwright-mcp/
+/.wrangler/
+
+# 제작·검증 산출물. 최상위에 작성한 문서는 개별 커밋할 수 있다.
+/outputs/*
+!/outputs/*.md
+
 # Xcode build artifacts
 build/
 DerivedData/
@@ -23,6 +31,7 @@ EjectDrives-derived/
 # macOS sync conflict duplicates (예: "DiskOUT 2.xcodeproj", "DiskOUT 3.xcodeproj" 등)
 * [0-9].xcodeproj/
 * [0-9]/
+/Info 2.plist
 
 # Deprecated experimental code (kept locally for reference)
 archive/

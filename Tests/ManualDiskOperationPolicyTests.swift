@@ -7,6 +7,8 @@ private func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
 @main
 private enum ManualDiskOperationPolicyTests {
     static func main() throws {
+        try verifyImageDependencies()
+        verifyBatchUse()
         let session = UUID()
         let original = ManualDiskIdentity(session: session, wholeDiskBSD: "disk4", generation: 12, mediaRegistryEntryID: 50)
         let decoded = try JSONDecoder().decode(ManualDiskIdentity.self, from: JSONEncoder().encode(original))
@@ -90,5 +92,68 @@ private enum ManualDiskOperationPolicyTests {
         retry.record(key: target.path, name: target.name, outcome: .ejected)
         expect(retry.failedEjectTargets.isEmpty, "a late success revokes the retry")
         print("ManualDiskOperationPolicyTests: PASS")
+    }
+
+    private static func verifyImageDependencies() throws {
+        func image(_ file: String, _ mount: String?) -> [String: Any] {
+            ["image-path": file, "system-entities": mount.map { [["mount-point": $0, "dev-entry": "/dev/test"]] } ?? []]
+        }
+        let records = [
+            image("/Volumes/Card copy/x.dmg", "/Volumes/Unrelated"),
+            image("/Volumes/Elsewhere/Nested.dmg", "/Volumes/Child"),
+            image("/Volumes/Card/Library.sparsebundle", "/Volumes/Card/Photos_SD"),
+            image("/Volumes/Card/Archive.dmg", "/Volumes/Elsewhere"),
+            image("/Volumes/Card/Another.dmg", nil),
+            image("/Volumes/Child/Loop.dmg", "/Volumes/Elsewhere")
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: ["images": records], format: .xml, options: 0)
+        let index = DriveImageIndex(plist: data)!
+        let card = index.attached(to: "/Volumes/Card")
+        expect(card.count == 5 && card.contains(where: { $0.mounts.isEmpty }), "include unmounted image once, stop cycles")
+        expect(Set(card.flatMap { $0.mounts.keys }) == ["/Volumes/Card/Photos_SD", "/Volumes/Elsewhere", "/Volumes/Child"],
+               "find images by backing file even when mounted elsewhere; no prefix collision")
+        expect(index.attached(to: "/Volumes/SSD").isEmpty, "unrelated SSD has no image")
+        expect(DriveImageIndex(plist: Data("invalid".utf8)) == nil, "unreadable inventory is unknown")
+    }
+
+    private static func verifyBatchUse() {
+        let idle = ManualActivitySample(counters: ["sd": (100, 100), "ssd": (20, 20)], recent: [])
+        func volume(_ id: String, _ backing: Set<String>?, protected: Bool = false,
+                    _ use: ManualDiskOutcome? = nil) -> ManualVolumeUse {
+            .init(whole: id, backing: backing, protected: protected, use: use)
+        }
+        let sd = volume("8", ["sd"])
+        let ssd = volume("5", ["ssd"])
+        let protected = volume("8", ["sd"], protected: true)
+        func check(_ key: String, _ observed: [ManualVolumeUse], _ scope: ManualBatchScope = .quick,
+                   _ sample: ManualActivitySample? = nil) -> ManualDiskOutcome? {
+            ManualVolumeUse.holdReason(whole: key, scope: scope, volumes: observed, first: idle, latest: sample ?? idle)
+        }
+        expect(check("8", [sd, ssd]) == nil, "idle drive eligible")
+        expect(check("8", [protected, ssd]) == .excluded && check("5", [protected, ssd]) == nil, "automatic exclusion for quick eject")
+        expect(check("8", [protected, ssd], .all) == nil, "explicit all includes an idle excluded drive")
+        expect(check("5", [ssd, volume("5", ["ssd"], protected: true)]) == .excluded, "protected sibling")
+        expect(check("5", [ssd, volume("9", ["ssd"], protected: true)]) == .excluded, "different container on same media")
+        for reason in [ManualDiskOutcome.inUse, .attachedImage, .unchecked] {
+            let busy = volume("8", ["sd"], reason)
+            expect(check("8", [busy, ssd]) == reason && check("5", [busy, ssd]) == nil, "independent holds")
+            expect(check("8", [busy, protected], .all) == reason, "all cannot bypass occupancy")
+        }
+        expect(check("8", [volume("8", nil)]) == .unchecked && check("8", [volume("8", [])]) == .unchecked,
+               "unknown physical disk fails closed")
+        for totals: (UInt64, UInt64) in [(101, 100), (100, 101), (99, 101)] {
+            let changed = ManualActivitySample(counters: ["sd": totals, "ssd": (20,20)], recent: [])
+            expect(check("8", [sd, ssd], .quick, changed) == (totals.0 < 100 ? .unchecked : .inUse),
+                   "new activity and counter resets are protected")
+            expect(check("5", [sd, ssd], .quick, changed) == nil, "SD activity does not inhibit SSD")
+        }
+        let busy = ManualActivitySample(counters: idle.counters, recent: ["sd"])
+        expect(check("8", [sd], .quick, busy) == .inUse && idle.holdReason(for: ["sd"], since: busy) == .inUse,
+               "preserve activity at both boundaries")
+        let ledger = ManualDiskResultLedger(batchScope: .quick)
+        ledger.record(key: "sd", name: "Card", outcome: .excluded)
+        ledger.record(key: "ssd", name: "Work", outcome: .ejected)
+        expect(ledger.summary.kept.map(\.name) == ["Card"] && ledger.summary.succeeded == ["Work"] &&
+               ledger.failedEjectTargets.isEmpty, "excluded is neither success nor failure")
     }
 }

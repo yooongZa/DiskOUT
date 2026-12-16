@@ -46,8 +46,70 @@ final class ManualDiskCommandGate: @unchecked Sendable {
     }
 }
 
+/// Both batch actions leave busy disks mounted. Only the shortcut on the status item
+/// also respects the automatic exclusion list. A retry retains the original scope.
+enum ManualBatchScope: Sendable {
+    case quick, all
+}
+
+/// A mounted image can be outside the volume containing its file. Walk the backing
+/// files, not the spelling of the mount points. Include attached but unmounted images.
+struct DriveImageIndex: Equatable {
+    struct Image: Equatable {
+        let sources: [String]
+        let mounts: [String: String]
+    }
+    let images: [Image]
+
+    init?(plist: Data) {
+        guard let root = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],
+              let records = root["images"] as? [[String: Any]] else { return nil }
+        var parsed: [Image] = []
+        for entry in records {
+            guard let source = entry["image-path"] as? String,
+                  let entities = entry["system-entities"] as? [[String: Any]] else { return nil }
+            let sources = [source, entry["shadow-path"] as? String].compactMap { $0 }
+                .filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+            var mounts: [String: String] = [:]
+            for entity in entities {
+                guard let path = entity["mount-point"] as? String, !path.isEmpty else { continue }
+                guard path.hasPrefix("/"), path != "/", let device = entity["dev-entry"] as? String else { return nil }
+                mounts[path] = device
+            }
+            parsed.append(Image(sources: sources, mounts: mounts))
+        }
+        images = parsed
+    }
+
+    func attached(to path: String) -> [Image] {
+        var roots = Set([path])
+        var seen = Set<Int>()
+        var result: [Image] = []
+        repeat {
+            let matches = images.indices.filter { index in
+                !seen.contains(index) && images[index].sources.contains { file in
+                    roots.contains { file == $0 || file.hasPrefix($0 + "/") }
+                }
+            }
+            if matches.isEmpty { break }
+            for index in matches {
+                seen.insert(index)
+                let image = images[index]
+                result.append(image)
+                roots.formUnion(image.mounts.keys)
+            }
+        } while true
+        return result
+    }
+}
+
 enum ManualDiskOutcome: Equatable, Sendable {
     case pending, ejected, forced, mounted, absent, reselect, canceled, failed
+    case excluded, inUse, attachedImage, unchecked
+
+    var keptMounted: Bool {
+        self == .excluded || self == .inUse || self == .attachedImage || self == .unchecked
+    }
 
     var title: String {
         switch self {
@@ -59,9 +121,57 @@ enum ManualDiskOutcome: Equatable, Sendable {
         case .reselect: return String(localized: "Select the disk again")
         case .canceled: return String(localized: "Eject canceled")
         case .failed: return String(localized: "Disk operation failed")
+        case .excluded: return String(localized: "Excluded from auto-eject")
+        case .inUse: return String(localized: "In use")
+        case .attachedImage: return String(localized: "Disk image attached")
+        case .unchecked: return String(localized: "Couldn’t verify drive use")
         }
     }
     var succeeded: Bool { self == .ejected || self == .forced || self == .mounted }
+}
+
+/// Read the counters without advancing the menu's sampling window. Unknown or reset
+/// counters cannot establish that a disk stayed idle during the file checks.
+struct ManualActivitySample: Sendable {
+    let counters: [String: (read: UInt64, write: UInt64)]
+    let recent: Set<String>
+
+    func holdReason(for disks: Set<String>, since first: Self) -> ManualDiskOutcome? {
+        guard !disks.isEmpty else { return .unchecked }
+        guard recent.isDisjoint(with: disks), first.recent.isDisjoint(with: disks) else { return .inUse }
+        for disk in disks {
+            guard let a = first.counters[disk], let b = counters[disk],
+                  b.read >= a.read, b.write >= a.write else { return .unchecked }
+            if a.write != b.write || a.read != b.read { return .inUse }
+        }
+        return nil
+    }
+}
+
+/// All mounted siblings share one whole-disk unmount. A protected sibling, a live
+/// image or an open file keeps that disk mounted without canceling unrelated requests.
+struct ManualVolumeUse {
+    let whole: String
+    let backing: Set<String>?
+    let protected: Bool
+    var use: ManualDiskOutcome?
+
+    static func holdReason(whole: String, scope: ManualBatchScope, volumes: [Self],
+                           first: ManualActivitySample, latest: ManualActivitySample) -> ManualDiskOutcome? {
+        let siblings = volumes.filter { $0.whole == whole }
+        if scope == .quick && siblings.contains(where: \.protected) { return .excluded }
+        guard !siblings.isEmpty, siblings.allSatisfy({ $0.backing?.isEmpty == false }) else { return .unchecked }
+        let disks = Set(siblings.flatMap { $0.backing ?? [] })
+        let related = volumes.filter { $0.backing?.isDisjoint(with: disks) == false }
+        if scope == .quick {
+            if related.contains(where: \.protected) { return .excluded }
+            if volumes.contains(where: { $0.protected && $0.backing?.isEmpty != false }) { return .unchecked }
+        }
+        for reason in [ManualDiskOutcome.attachedImage, .inUse, .unchecked] {
+            if related.contains(where: { $0.use == reason }) { return reason }
+        }
+        return latest.holdReason(for: disks, since: first)
+    }
 }
 
 /// Late OS evidence may settle a timeout; a stale waiter must never overwrite that evidence.
@@ -77,6 +187,8 @@ final class ManualDiskResultLedger: @unchecked Sendable {
         var pending: [String] { names(with: .pending) }
         var forced: [String] { names(with: .forced) }
         var failed: [String] { names(with: .failed) }
+        var kept: [Entry] { entries.filter { $0.outcome.keptMounted } }
+        var details: [String] { entries.map { "\($0.name) — \($0.outcome.title)" } }
         var reselect: [String] { names(with: .reselect) }
         var succeeded: [String] { entries.filter { $0.outcome.succeeded }.map(\.name) }
 
@@ -91,6 +203,9 @@ final class ManualDiskResultLedger: @unchecked Sendable {
                 return outcomes.contains(where: \.succeeded)
                     ? String(localized: "Some disk operations failed") : ManualDiskOutcome.failed.title
             }
+            if !kept.isEmpty && !outcomes.contains(.reselect) {
+                return succeeded.isEmpty ? String(localized: "No drives ejected") : String(localized: "Some drives stayed mounted")
+            }
             for outcome in [ManualDiskOutcome.reselect, .forced, .ejected, .mounted, .absent, .canceled] where outcomes.contains(outcome) {
                 return outcome.title
             }
@@ -101,9 +216,11 @@ final class ManualDiskResultLedger: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
     private var ejectTargets: [String: ManualEjectRetryTarget] = [:]
+    let batchScope: ManualBatchScope?
     private let onChange: ((ManualDiskResultLedger) -> Void)?
 
-    init(onChange: ((ManualDiskResultLedger) -> Void)? = nil) {
+    init(batchScope: ManualBatchScope? = nil, onChange: ((ManualDiskResultLedger) -> Void)? = nil) {
+        self.batchScope = batchScope
         self.onChange = onChange
     }
 

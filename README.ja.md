@@ -40,7 +40,7 @@
 
 ## 書き込み中のドライブは別に扱います
 
-DiskOUTは通常のアンマウントを先に試します。手動の取り出しと`取り出してスリープ`は書き込み中なら先に確認し、失敗した場合は原因と次の操作を表示します。Time Machineディスクと除外したドライブは自動取り出しの対象外です。
+DiskOUTは通常のアンマウントを先に試します。個別の取り出しと`取り出してスリープ`は書き込み中なら先に確認し、失敗した場合は原因と次の操作を表示します。Time Machineディスクと除外したドライブは自動取り出しの対象外です。
 
 ディスク操作、数字表示、基本キャラクター13種類は無料です。「2026 ハロウィン」と「2026 クリスマス」には、それぞれ10種類のキャラクターが含まれます。各パックは3.90米ドルの買い切りで、一年中使えます。設定 → キャラクターのドロップダウンで選び、10種類の動きをプレビューできます。
 
@@ -75,7 +75,7 @@ DiskOUTは通常のアンマウントを先に試します。手動の取り出�
 |---|---|
 | Finder で開く / 個別取り出し | ドライブ名をクリックすると Finder で開きます。取り出しボタン、右クリック、または Control＋クリックでそのドライブを取り出せます。 |
 | 全て取り出し | メニュー「全て取り出し」または <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> |
-| 即座に全て取り出し | メニューバーアイコン**右クリック** |
+| 未使用のドライブを取り出す | メニューバーのアイコンを右クリックします。自動取り出しの対象外のドライブ、Time Machine ディスク、使用中のドライブはそのまま残ります。 |
 | 取り出して スリープ | メニュー「取り出してスリープ」— すべて成功した場合のみスリープ開始 |
 | マウントされていない外付けをマウント | メニュー下部セクションをクリックまたは <kbd>⌃</kbd><kbd>⌘</kbd><kbd>E</kbd> |
 | マウント + Finder で開く | マウントされていない外付けに <kbd>⌘</kbd>+クリック |
@@ -99,7 +99,7 @@ mount / eject などのディスク操作は sandbox(サンドボックス) 環�
 <details>
 <summary><b>安全ですか? データ損失の危険は?</b></summary>
 
-DiskOUTが管理するすべての取り出しは、Disk Arbitrationの`kDADiskUnmountOptionWhole`で物理ディスク全体のnormal unmountから開始します。設定が有効な手動取り出し・「取り出してスリープ」・蓋を閉じたときは、busy応答または2秒以内にclean callbackがない場合に`Whole|Force`を1回試します。idle/display/forced sleepではForceしません。cleanに取り出した同一物理ディスクが次のwakeでも接続されていれば再マウントします。
+DiskOUTが管理するすべての取り出しは、Disk Arbitrationの`kDADiskUnmountOptionWhole`で物理ディスク全体のnormal unmountから開始します。設定が有効な個別の取り出し・「取り出してスリープ」・蓋を閉じたときは、busy応答または2秒以内にclean callbackがない場合に`Whole|Force`を1回試します。idle/display/forced sleepではForceしません。cleanに取り出した同一物理ディスクが次のwakeでも接続されていれば再マウントします。
 
 ただし、force 段階まで進んでも取り出せないディスクはそのままにして通知だけ出します — データ危険を冒してまで強制取り出しはしません。
 
@@ -138,7 +138,7 @@ DiskOUTが管理するすべての取り出しは、Disk Arbitrationの`kDADiskU
 
 DiskOUT の自動(スリープ)取り出しは正常 unmount 段階を先に試すため、通常は通知が出ません。それでも出るとしたら、通常以下のケースです。
 
-- **ディスクがbusy、またはnormal完了が遅い**: **強制アンマウントを許可**がONの手動取り出し・「取り出してスリープ」・蓋を閉じたときは、busyまたは2秒間clean callbackがない場合に`Whole|Force`を1回試行。idle/display/forced sleepではForceしない。
+- **ディスクがbusy、またはnormal完了が遅い**: **強制アンマウントを許可**がONの個別の取り出し・「取り出してスリープ」・蓋を閉じたときは、busyまたは2秒間clean callbackがない場合に`Whole|Force`を1回試行。idle/display/forced sleepではForceしない。
 - **macOS が先に取り出しを始めたケース**: スリープ直前に他のシステムコンポーネントが先に試行。
 
 解決: 外付けにアクセスしていたアプリを終了してからスリープするか、設定で**強制アンマウントを許可**をOFFにしてください。
@@ -151,7 +151,7 @@ DiskOUT の自動(スリープ)取り出しは正常 unmount 段階を先に試�
 
 - **クラムシェルモード**では、外部ディスプレイで作業中に蓋を閉じてもディスクを使い続けられます。再接続したSSDも通常どおりマウントされます。Macがスリープするときはスリープ設定に従います。
 - **スリープ原因の判定**: macOSの公開IOKit通知は正確な要求元を示しません。active/unknown判定でもWhole normalを実行し、原因判定はForceを許可するかどうかだけに使用します。
-- **使用中ドライブ**: 手動取り出し・「取り出してスリープ」・蓋を閉じたときは、busyまたは2秒のclean callback timeout後にforce unmountを1回試すことがあり、進行中の作業が中断される可能性があります。idle/display/forced sleepはnormal Wholeのみです。
+- **使用中ドライブ**: 個別の取り出し・「取り出してスリープ」・蓋を閉じたときは、busyまたは2秒のclean callback timeout後にforce unmountを1回試すことがあり、進行中の作業が中断される可能性があります。idle/display/forced sleepはnormal Wholeのみです。
 - **正常完了前のケーブル切断**: clean callback前または取り出し失敗後にケーブルを抜くと、macOSの不正取り出し警告が出る場合があります。成功を確認してから取り外してください。
 - **再マウントの信頼性**: DiskOUTがcleanに取り出した正確に同一の物理ディスクだけを次のwake後に再マウントします。物理的にすでに抜けたディスクはアプリで再マウントできません。
 
@@ -173,13 +173,14 @@ DiskOUT の自動(スリープ)取り出しは正常 unmount 段階を先に試�
 | **読み書きアクティビティ表示** | 外付けに読み込み・書き込み I/O が進行中なら、メニューバーの数字の横に小さな systemBlue `●` +「読み込み中 / 書き込み中 — 取り外さないでください」tooltip (アップデート通知の赤い `●` と色で区別)。メニューでは**その busy なディスク項目の横にだけ**青い `●` — tooltip で読み込み・書き込み・両方を区別。物理ディスクの I/O カウンタ (IORegistry) を 1.5s ポーリング、ボリューム→物理マッピングは parent-walk で RAID · APFS 合成 · 直結すべて処理。読み込みは background インデックスの誤検出防止のため閾値が高め。取り出し後、最新のマウント一覧と物理マッピングを確認できると、そのディスクの青い点を削除し、引き続きマウント中のほかのディスクの状態は維持。外付けがある時だけ稼働 (バッテリー) |
 | **ディスク容量 / 使用率** | ドライブ名の横に空き容量を表示します。ポインタを合わせると使用率も確認できます。 |
 | Finder で開く / 個別取り出し | ドライブ名をクリックすると Finder で開きます。取り出しボタン、右クリック、または Control＋クリックでそのドライブを取り出せます。 |
-| **書き込み中の取り出し確認** | 書き込み中のディスクを手動で取り出す場合、または **「取り出してスリープ」**を選んだ場合は、キャンセルを既定とする警告を表示。設定が有効な蓋閉じはbusyまたは2秒のclean callback timeout後にForceを1回実行でき、idle/display/forced sleepではForceしない |
-| **占有アプリ終了して再試行** | 取り出し失敗時、ディスクを掴んでいる*終了可能な一般アプリ*があれば通知に「アプリを終了して再試行」ボタン。押すと graceful 終了 (`forceTerminate` は使わない) → 1 回再取り出し。Finder · システムデーモン · 自分自身は除外 |
-| 全て取り出し | メニュー項目またはショートカット |
+| **書き込み中の取り出し確認** | 書き込み中のディスクを個別に取り出す場合、または **「取り出してスリープ」**を選んだ場合は、キャンセルを既定とする警告を表示。設定が有効な蓋閉じはbusyまたは2秒のclean callback timeout後にForceを1回実行でき、idle/display/forced sleepではForceしない |
+| **占有アプリ終了して再試行** | 個別の取り出しに失敗した場合、ディスクを掴んでいる*終了可能な一般アプリ*があれば通知に「アプリを終了して再試行」ボタン。押すと graceful 終了 (`forceTerminate` は使わない) → 1 回再取り出し。Finder · システムデーモン · 自分自身は除外 |
+| ドライブを使用中のアプリ | ドライブと、その中に保存されたディスクイメージでファイルを開いているアプリを表示します。「更新」または ⌘R で再確認できます。 |
+| 全て取り出し | メニューとショートカットでは、自動取り出しの対象外のドライブも確認します。未使用のドライブだけを通常の方法で取り出します。 |
 | **取り出してスリープ** | 物理ディスクごとにDA Whole normalを並列実行し、**強制アンマウントを許可**がONでbusyまたは2秒間clean callbackがなければ`Whole|Force`を1回。10秒以内に全てclean成功した場合だけ`pmset sleepnow`を実行し、同一物理メディアを実際のwakeで再マウント |
 | グローバルホットキー (取り出し) | デフォルト <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> (日 / 英 IME 無関係、物理キーコード比較)。環境設定で E ベースの preset(プリセット) 変更可能 |
 | グローバルホットキー (マウント) | デフォルト <kbd>⌃</kbd><kbd>⌘</kbd><kbd>E</kbd> — マウントされていない外付けを一括マウント。環境設定で変更可能 |
-| 右クリック = 全て取り出し | メニューバーアイコン右クリックまたは ctrl+左クリック。環境設定 → ディスク で OFF にすると右クリックがメニューを開く (誤取り出し防止 opt-out) |
+| メニューバーのアイコンを右クリックまたは Control＋クリック | 自動取り出しの対象外のドライブと Time Machine ディスクを除き、未使用のドライブだけを通常の方法で取り出します。設定 → ディスクでオフにするとメニューが開きます。 |
 | **マウントされていない外付けのマウント** | メニューに「マウントされていない外付け」セクション自動表示 (候補がある時のみ)。クリック = マウント、<kbd>⌘</kbd>+クリック = マウント + Finder で開く |
 | **マウント / 未マウント状態の整合性** | Disk Arbitration からマウント済みと未マウントのドライブを取得します。起動直後で一覧の準備ができていない場合は、`diskutil list -plist external` で取得します。 |
 | **ディスク種類アイコン** | `diskutil info -plist` の SD card 信号が確認されれば `sdcard` アイコン、その他外付けは `externaldrive` 系アイコンを使用 |
@@ -195,7 +196,7 @@ DiskOUT の自動(スリープ)取り出しは正常 unmount 段階を先に試�
 | **ショートカット衝突自動修正** | 取り出し / マウント / 取り出してスリープのショートカットが同じ preset で保存されると衝突検出 + 別 preset に自動移動 + alert |
 | **ショートカット・権限の案内** | グローバルショートカットはアクセシビリティ権限なしで動作します。登録の競合をメニューで案内し、通知が許可されていない場合はシステム設定に移動できます |
 | **通知の詳細制御** | 全体通知、成功通知、失敗通知を個別に設定。デフォルトは全て ON。macOSのシステム設定で通知が許可されていない場合は状態を表示し、該当設定を直接開ける |
-| **多言語 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 269 個のキー。システムの優先言語リスト全体から最初の対応言語を選び、該当がない場合のみ英語にフォールバック。設定 → 一般 → Language でシステム設定または明示言語を選択可能 |
+| **多言語 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 280 個のキー。システムの優先言語リスト全体から最初の対応言語を選び、該当がない場合のみ英語にフォールバック。設定 → 一般 → Language でシステム設定または明示言語を選択可能 |
 | **自動アップデート (Sparkle 2)** | 24 時間周期でバックグラウンドチェック。新バージョン発見時にダイアログを出さず**メニューバーアイコンに小さな systemRed `●` + メニュー内「X.Y.Z にアップデート…」項目 (同じ赤い点 prefix)** だけで表示 (gentle reminder)。ユーザーがクリックすると、状態メニューを閉じてから Sparkle の確認を開始し、確認中・アップデート案内・アップデートなし／エラーのモーダル各段階で、前面表示を限られた回数だけ再要求。EdDSA(Ed25519) + Apple Code Signing の二重検証。appcast ホスティングは GitHub Pages、DMG ホスティングは GitHub Releases — 無料運用 |
 | **ディスク別自動取り出し除外** | 設定 → ディスクで除外するボリュームを選びます。 Volume UUID 基準 (ケーブルスロットが変わっても維持)。自動 path だけ影響、明示的取り出しはそのまま。 |
 | **Time Machine 自動保護** | TM バックアップディスクを自動識別 (`Backups.backupdb` / `.com.apple.timemachine.donotpresent` 検査) → 初回登場時に自動取り出しから除外 + 1 回通知。メニューに時計アイコン + Time Machine バッジ表記 (macOS 14+、13 は括弧) |
@@ -227,7 +228,7 @@ DiskOUT の自動(スリープ)取り出しは正常 unmount 段階を先に試�
 diskOUT/
 ├── AppDelegate.swift            # メインロジック (diskutil 実行、メニューキャッシュ、sleep/wake 処理)
 ├── LanguageRuntime.swift        # 言語ネゴシエーション・保存値検証・安全な再起動ポリシー
-├── Localizable.xcstrings        # ko + en + ja + zh-Hans 翻訳 (Xcode String Catalog、269 キー)
+├── Localizable.xcstrings        # ko + en + ja + zh-Hans 翻訳 (Xcode String Catalog、280 キー)
 ├── main.swift                   # 明示的 entry point (NSApp.run)
 ├── Info.plist                   # bundle metadata (xcodegen 自動生成)
 ├── DiskOUT.entitlements         # 空の plist。project.yml の entitlements 明示でハマるのを防止
@@ -243,14 +244,14 @@ diskOUT/
 **一度だけ (プロジェクト生成)**
 
 ```bash
-cd ~/Documents/diskOUT
+cd ~/Projects/diskOUT
 xcodegen generate                  # project.yml → DiskOUT.xcodeproj
 ```
 
 **毎ビルド**
 
 ```bash
-cd ~/Documents/diskOUT
+cd ~/Projects/diskOUT
 BUILD_WORK_DIR="/private/tmp/diskout-build.$(uuidgen)"
 xcodebuild -project DiskOUT.xcodeproj -scheme DiskOUT -configuration Release \
   -derivedDataPath "$BUILD_WORK_DIR/DerivedData" build
@@ -267,7 +268,7 @@ printf 'Built app: %s\n' "$BUILD_WORK_DIR/DerivedData/Build/Products/Release/Dis
 set -euo pipefail
 
 # 1. 明示した一時パスにビルドし、bundle ID を検証
-cd ~/Documents/diskOUT
+cd ~/Projects/diskOUT
 INSTALL_WORK_DIR="/private/tmp/diskout-install.$(uuidgen)"
 SOURCE_APP="$INSTALL_WORK_DIR/DerivedData/Build/Products/Release/DiskOUT.app"
 TARGET_APP="$HOME/Applications/DiskOUT.app"
