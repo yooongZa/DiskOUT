@@ -18,6 +18,7 @@ private func disk(_ bsd: String,
 @main
 private enum SleepEpisodeCoordinatorTests {
     static func main() {
+        testClosedLidRestart()
         testWorkspaceWakeCannotConsumeIOKitOwnedBoundary()
         testWakeMountWaitAndMenuPolicies()
         testSleepEjectTriggerPolicyForEveryCase()
@@ -53,9 +54,161 @@ private enum SleepEpisodeCoordinatorTests {
         testPowerBoundaryWaitsForRefreshAndRetriesAtMostOnce()
         testClosedLidReconnectMounts()
         testExternalDesktop()
+        testVirtualDisplays()
+        testScreenSaverBoundaries()
+        testLidSounds()
         testReconnectPartitionsAndReplacement()
         testReconnectCancellationAndWake()
         print("SleepEpisodeCoordinatorTests: PASS")
+    }
+
+    private static func testClosedLidRestart() {
+        let suite = "com.yongza.diskout.recovery-test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let boot = UUID()
+        let original = disk("disk5", generation: 9, mediaRegistryEntryID: 720)
+        let current = disk("disk5", generation: 1, mediaRegistryEntryID: 720)
+        var before = SleepEpisodeCoordinator()
+        before.setInitialLidState(closed: true)
+        _ = before.recordCleanUnmountTargets([original], operationID: "old", reason: "lid")
+        before.stageCleanUnmountTargetsForNextWake([disk("disk7")], operationID: "manual", reason: "manual")
+        let record = ClosedLidRemountRecord(bootSession: boot, lidClosed: true, pending: before.pendingTargets)!
+        ClosedLidRemountRecord.save(record, in: defaults)
+        func read(_ boot: UUID?, _ closed: Bool = true) -> ClosedLidRemountRecord? {
+            ClosedLidRemountRecord.read(from: defaults, bootSession: boot, lidClosed: closed)
+        }
+        expect(read(boot) == record && record.connections.count == 1, "only closed-lid automatic targets persist")
+        expect(read(UUID()) == nil && read(nil) == nil && read(boot, false) == nil, "reject reboot, unknown boot and open lid")
+        expect(record.matches(current, mountedWholeDisks: []), "accept a fresh DA generation on the same connection")
+        expect(!record.matches(current, mountedWholeDisks: ["disk5"]), "already mounted")
+        expect(!record.matches(disk("disk5", mediaRegistryEntryID: 721), mountedWholeDisks: []), "reused BSD name")
+        expect(!record.matches(disk("disk6", mediaRegistryEntryID: 720), mountedWholeDisks: []), "different disk")
+        var after = SleepEpisodeCoordinator()
+        after.setInitialLidState(closed: true)
+        expect(after.recordCleanUnmountTargets([current], operationID: "new", reason: "restored") == nil,
+               "never mount at startup")
+        expect(after.wakeDidOccur(source: .system) == nil && after.wakeDidOccur(source: .screen) == nil,
+               "never mount on a closed-lid wake")
+        let schedule = after.lidDidOpen()!
+        expect(after.claimRemount(schedule.token)?.disks == [current], "mount only on actual opening")
+        expect(after.claimRemount(schedule.token) == nil, "do not mount twice")
+        ClosedLidRemountRecord.save(ClosedLidRemountRecord(bootSession: boot, lidClosed: false,
+            pending: [current]), in: defaults)
+        expect(defaults.object(forKey: ClosedLidRemountRecord.key) == nil, "clear on lid opening")
+        defaults.set(Data([0, 1, 2]), forKey: ClosedLidRemountRecord.key)
+        expect(read(boot) == nil, "malformed records cannot authorize a mount")
+    }
+
+    private static func testLidSounds() {
+        for cue in [LidEjectCue.normal, .forced] {
+            expect(cue.rechecked(inventoryUnchanged: false, unmountActive: false, forceClaimed: false) == .failed,
+                   "a newly mounted volume invalidates the pending result")
+            expect(cue.rechecked(inventoryUnchanged: true, unmountActive: true, forceClaimed: false) == .failed,
+                   "an overlapping unmount cancels the completion tone")
+            expect(cue.rechecked(inventoryUnchanged: true, unmountActive: false, forceClaimed: true) == .forced,
+                   "a late force claim supersedes a normal tone")
+        }
+        for count in 0...3 {
+            for success in 0...count {
+                for failed in [false, true] {
+                    for forced in [false, true] {
+                        for verification in [LidUnmountVerification.clear, .remaining, .unknown] {
+                            let cue = LidEjectCue.result(attempted: count, successful: success, failed: failed,
+                                confirmedPhysicalTargets: success, forceUsed: forced, verification: verification)
+                            if failed || count != success || verification == .unknown {
+                                expect(cue == .failed, "uncertainty can never play the success sound")
+                            } else if verification == .remaining {
+                                expect(cue == .remaining, "a remaining disk overrides success")
+                            } else if count == 0 {
+                                expect(cue == nil, "no disks, no sound")
+                            } else {
+                                expect(cue == (forced ? .forced : .normal), "distinguish normal and forced results")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        expect(LidEjectCue.result(attempted: 1, successful: 1, failed: false,
+                                 confirmedPhysicalTargets: 0, forceUsed: false, verification: .clear) == .failed,
+               "a volume name alone cannot authorize a success tone")
+    }
+
+    private static func testScreenSaverBoundaries() {
+        let auto = disk("disk5"), manual = disk("disk6")
+        for stopBeforeWake in [false, true] {
+            var state = SleepEpisodeCoordinator()
+            state.stageCleanUnmountTargetsForNextWake([manual], operationID: "m", reason: "manual")
+            let generation = state.screenSaverDidStart()!
+            expect(state.screenSaverDidStart() == nil, "ignore duplicate saver start")
+            expect(state.canSubmitScreenSaverEject(generation), "current generation can submit")
+            state.automaticEjectDidStart(operationID: "s", reason: "screenSaver")
+            _ = state.recordCleanUnmountTargets([auto], operationID: "s", reason: "screenSaver")
+            state.displayDidSleep()
+            if stopBeforeWake {
+                expect(!state.screenSaverDidStop(), "saver ending in darkness is not a wake")
+                expect(state.wakeDidOccur(source: .screenSaverStopped) == nil, "wait for the panel")
+            }
+            state.displayDidWake()
+            var result = state.wakeDidOccur(source: .screen)
+            if !stopBeforeWake {
+                expect(result == nil, "screen wake must wait while the saver still runs")
+                expect(state.screenSaverDidStop(), "saver stopped on awake panel")
+                result = state.wakeDidOccur(source: .screenSaverStopped)
+            }
+            expect(!state.canSubmitScreenSaverEject(generation), "reject late submission")
+            expect(result.flatMap { state.claimRemount($0.token) }?.disks == [auto, manual],
+                   "real display wake remounts both eligible targets once")
+            expect(!state.screenSaverDidStop(), "duplicate saver stop is inert")
+        }
+        var state = SleepEpisodeCoordinator()
+        state.stageCleanUnmountTargetsForNextWake([manual], operationID: "m", reason: "manual")
+        let first = state.screenSaverDidStart()!
+        expect(state.screenSaverDidStop(), "saver ends independently")
+        expect(state.wakeDidOccur(source: .screenSaverStopped) == nil, "wait for the late unmount")
+        let late = state.recordCleanUnmountTargets([auto], operationID: "s", reason: "screenSaverLateClean")!
+        expect(state.nextWakeTargets == [manual], "a saver does not undo a manual eject")
+        state.displayDidSleep()
+        expect(state.claimRemount(late.token) == nil, "stop then screen-off invalidates a queued timer")
+        state.displayDidWake()
+        let schedule = state.wakeDidOccur(source: .screen)!
+        let second = state.screenSaverDidStart()!
+        expect(second != first && !state.canSubmitScreenSaverEject(first), "restart rejects old authorization")
+        expect(state.claimRemount(schedule.token) == nil, "saver restart cancels pending remount")
+        state.systemSleepDidStart()
+        expect(!state.canSubmitScreenSaverEject(second), "power boundary takes priority")
+        _ = state.screenSaverDidStop()
+        expect(state.wakeDidOccur(source: .screenSaverStopped) == nil, "no remount during system sleep")
+        let wake = state.wakeDidOccur(source: .system)!
+        expect(state.claimRemount(wake.token)?.disks == [manual, auto], "system wake preserves both targets")
+        _ = state.lidDidClose()
+        expect(state.screenSaverDidStart() == nil, "closed lid owns the boundary")
+
+        var delayed = SleepEpisodeCoordinator()
+        _ = delayed.screenSaverDidStart()
+        _ = delayed.screenSaverDidStop()
+        _ = delayed.wakeDidOccur(source: .screenSaverStopped)
+        let dark = delayed.displayDidSleep()
+        expect(delayed.reserveDisplayRefresh(dark) && !delayed.reserveDisplayRefresh(dark), "coalesce overlapping display sleep")
+        expect(delayed.recordCleanUnmountTargets([auto], operationID: "late", reason: "late") == nil,
+               "a late callback must not reopen a disk after saver stop followed by screen off")
+        delayed.displayDidWake()
+        expect(!delayed.consumeDisplayRefresh(dark), "wake cancels queued display work")
+        let firstWake = delayed.wakeDidOccur(source: .screen)!
+        let claimed = delayed.claimRemount(firstWake.token)!
+        _ = delayed.screenSaverDidStart()
+        _ = delayed.screenSaverDidStop()
+        _ = delayed.wakeDidOccur(source: .screenSaverStopped)
+        let nextDark = delayed.displayDidSleep()
+        expect(!delayed.isRemountAllowed(claimed.token), "dark panel invalidates claimed remount")
+        expect(delayed.finishRemount(claimed.token, canceledDisks: [auto]) == nil, "retain canceled work")
+        expect(delayed.reserveDisplayRefresh(nextDark) && !delayed.consumeDisplayRefresh(dark)
+            && delayed.consumeDisplayRefresh(nextDark) && !delayed.consumeDisplayRefresh(nextDark),
+               "only the current display transition gets one refresh")
+        delayed.displayDidWake()
+        let final = delayed.wakeDidOccur(source: .screen)!
+        expect(delayed.claimRemount(final.token)?.disks == [auto], "recover late disk on next real screen wake")
     }
 
     private static func testExternalDesktop() {
@@ -76,6 +229,38 @@ private enum SleepEpisodeCoordinatorTests {
                "undocking with the lid closed restores lid protection")
         expect(desktop.updating(closed: false, causesSleep: false, external: (true, true)) == .open,
                "physical open exits desktop mode")
+    }
+
+    private static func testVirtualDisplays() {
+        let builtIn = LidDisplay(builtIn: true, virtual: false, active: true, mirrored: false, asleep: false)
+        let remote = LidDisplay(builtIn: false, virtual: true, active: true, mirrored: false, asleep: false)
+        let sleepingRemote = LidDisplay(builtIn: false, virtual: true, active: false, mirrored: true, asleep: true)
+        let monitor = LidDisplay(builtIn: false, virtual: false, active: true, mirrored: false, asleep: false)
+        let mirror = LidDisplay(builtIn: false, virtual: false, active: false, mirrored: true, asleep: false)
+        let dark = LidDisplay(builtIn: false, virtual: false, active: false, mirrored: false, asleep: true)
+        let unknown = LidDisplay(builtIn: false, virtual: nil, active: true, mirrored: false, asleep: false)
+        for list in [[], [builtIn], [remote], [sleepingRemote], [builtIn, remote, sleepingRemote]] {
+            let state = LidDisplay.externalStatus(list)
+            expect(!state.online && !state.active, "virtual and built-in screens cannot stand in for a dock")
+            for previous in [LidDiskMode.open, .closedForSleep, .externalDesktop] {
+                for bit in [true, false] {
+                    expect(previous.updating(closed: true, causesSleep: bit, external: state) == .closedForSleep,
+                           "virtual screen cannot put a closed laptop into external desktop mode")
+                }
+            }
+        }
+        for list in [[remote, monitor], [monitor, remote], [mirror, remote], [unknown]] {
+            let state = LidDisplay.externalStatus(list)
+            expect(state.online && state.active, "physical screens, mirrors and missing metadata preserve the old rule")
+            expect(LidDiskMode.closedForSleep.updating(closed: true, causesSleep: true, external: state) == .externalDesktop,
+                   "connected hardware resumes external desktop mode")
+            expect(LidDiskMode.externalDesktop.updating(closed: false, causesSleep: false, external: state) == .open,
+                   "physical lid open takes precedence")
+        }
+        let state = LidDisplay.externalStatus([remote, dark])
+        expect(state.online && !state.active, "virtual display cannot make a sleeping physical monitor active")
+        expect(LidDiskMode.externalDesktop.updating(closed: true, causesSleep: true, external: state) == .externalDesktop,
+               "a dark dock that remains attached retains its mode")
     }
 
     private static func testClosedLidReconnectMounts() {
@@ -222,6 +407,7 @@ private enum SleepEpisodeCoordinatorTests {
             (.systemForced, true, false, "systemForced", false, true),
             (.systemIdle, true, false, "systemIdle", false, true),
             (.displaySleep, true, false, "displaySleep", true, false),
+            (.screenSaver(1), true, false, "screenSaver", false, false),
             (.ejectAndSleep, true, true, "ejectAndSleep", false, false),
             (.powerOff, true, false, "powerOff", false, false),
             (.unknownSystemSleep, true, false, "unknownSystemSleep", false, true),
@@ -230,12 +416,14 @@ private enum SleepEpisodeCoordinatorTests {
         for item in cases {
             expect(item.trigger.participatesInEjectFlow == item.participatesInEjectFlow,
                    "\(item.label) participation must match the established eject-flow policy")
-            expect(item.trigger.allowsForceFallback == item.force,
-                   "\(item.label) force fallback policy must match its explicit trigger intent")
-            expect(item.trigger.effectiveForceFallback(masterEnabled: true) == item.force,
-                   "\(item.label) must honor its trigger policy while the master switch is on")
-            expect(!item.trigger.effectiveForceFallback(masterEnabled: false),
-                   "the master force switch must remain an opt-out for \(item.label)")
+            for lid in [false, true] {
+                for consent in [false, true] {
+                    let allowed = item.force && ((item.trigger == .lidClose && lid)
+                        || (item.trigger == .ejectAndSleep && consent))
+                    expect(item.trigger.effectiveForceFallback(lidEnabled: lid, confirmedManualRetry: consent) == allowed,
+                           "\(item.label) must honor only the relevant authorization")
+                }
+            }
             expect(item.trigger.logLabel == item.label,
                    "\(item.label) must have a stable log label")
             expect(item.trigger.isDisplaySleep == item.display,

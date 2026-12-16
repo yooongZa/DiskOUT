@@ -99,9 +99,9 @@ mount / eject 等磁盘操作在 sandbox(沙盒) 环境中限制很多。难以�
 <details>
 <summary><b>安全吗?有数据丢失风险吗?</b></summary>
 
-DiskOUT管理的所有推出都先通过Disk Arbitration的`kDADiskUnmountOptionWhole`对整个物理磁盘执行normal unmount。启用设置后，单独推出、“推出并睡眠”和合盖在busy或2秒内未收到clean callback时尝试一次`Whole|Force`。空闲、仅显示器和forced sleep不会Force。clean推出的同一物理磁盘若在下一次wake仍连接，则尝试重新挂载。
+DiskOUT 会先尝试正常推出整个物理磁盘。单独推出或选择“推出并睡眠”时，如果 macOS 因磁盘正在使用而拒绝推出，DiskOUT 会根据设置提供强制推出选项。选择后，DiskOUT 会再次尝试正常推出，仅对仍因使用中而被拒绝的磁盘尝试强制推出一次。
 
-但是,即使 force 阶段也无法推出的磁盘会保持原样并仅显示通知 — 不会冒数据风险强制推出。
+新安装时，**“合盖时允许强制推出”**默认开启。开启后，合盖时如果磁盘正在使用，或 macOS 在 2 秒内没有响应正常推出请求，DiskOUT 会尝试强制推出一次。**强制推出可能中断复制并导致文件损坏。**
 
 </details>
 
@@ -136,12 +136,7 @@ DiskOUT管理的所有推出都先通过Disk Arbitration的`kDADiskUnmountOption
 <details>
 <summary><b>"未正确推出"警告仍然出现</b></summary>
 
-DiskOUT 的自动 (睡眠) 推出会先尝试正常 unmount,通常不会触发通知。如果仍然出现,常见情况:
-
-- **应用占用或normal响应迟缓**：启用**允许强制卸载**后，单独推出、“推出并睡眠”和合盖在busy或2秒内没有clean callback时尝试一次`Whole|Force`。空闲、仅显示器、forced和active/unknown系统睡眠只使用Whole normal。
-- **macOS 先开始推出的情况**: 睡眠前另一个系统组件抢先尝试。
-
-解决方法：先退出占用外置磁盘的应用再进入睡眠，或在设置中关闭**允许强制卸载**。
+如果磁盘正在使用，或在推出完成前拔掉了线缆，macOS 可能会显示警告。请先完成复制和备份，退出使用该磁盘的应用。移动 Mac 前，请在合盖前从菜单推出磁盘，确认推出完成后再拔掉线缆。
 
 </details>
 
@@ -150,8 +145,7 @@ DiskOUT 的自动 (睡眠) 推出会先尝试正常 unmount,通常不会触发�
 ## 已知限制
 
 - 在**合盖模式**下使用外接显示器时，合盖后仍可继续使用磁盘。重新连接的 SSD 会正常挂载。Mac 进入睡眠时会按睡眠设置操作。
-- **睡眠来源判定**：macOS公开IOKit通知不会提供准确的请求来源。即使判定为active/unknown，DiskOUT仍执行Whole normal；来源判定只用于决定是否允许Force。
-- **正在使用的驱动器**：单独推出、“推出并睡眠”和合盖可在busy或2秒clean callback超时后尝试一次force unmount，因此正在进行的工作可能会中断。空闲、仅显示器和forced sleep只使用normal Whole。
+- **使用虚拟显示器远程工作时**，DiskOUT 会将识别出的虚拟显示器排除在外接显示器之外。合盖后如果仅使用虚拟显示器，手动挂载的 SSD 也可能再次被推出。挂载前，请在菜单中选择“暂停自动推出”，或在“设置”→“磁盘”中关闭“合盖时推出”。
 - **安全推出完成前断开线缆**：在clean callback前或推出失败后拔线，仍可能触发macOS的未正确推出警告。请确认成功后再断开。
 - **重新挂载的可靠性**: 只有DiskOUT clean推出的同一物理磁盘会在下一次wake后重新挂载。已被物理移除的磁盘,应用无法重新挂载。
 
@@ -173,22 +167,24 @@ DiskOUT 的自动 (睡眠) 推出会先尝试正常 unmount,通常不会触发�
 | **读写活动提示** | 当外置磁盘有读取或写入 I/O 进行时,菜单栏数字旁出现小的 systemBlue `●` +「正在读取 / 写入 — 请勿断开」tooltip (与更新通知的红色 `●` 以颜色区分)。在菜单中,蓝色 `●` **仅出现在繁忙的那个磁盘项旁** — tooltip 区分读取 / 写入 / 两者。轮询物理磁盘 I/O 计数器 (IORegistry),间隔 1.5s;卷→物理映射通过 parent-walk 统一处理 RAID · APFS 合成 · 直连。读取采用更高阈值以避免后台索引的误报。推出后,确认最新挂载清单和物理映射后,会移除该磁盘的蓝点,并保留其他仍处于挂载状态的磁盘活动状态。仅在有外置磁盘时运行 (省电) |
 | **磁盘容量 / 使用率** | 驱动器名称旁显示可用容量。将指针移到该行上可查看已用百分比。 |
 | 在“访达”中打开 / 个别推出 | 点击驱动器名称可在“访达”中打开。点击推出按钮、右键点击或按住 Control 键点击可推出该驱动器。 |
-| **写入中推出确认** | 单独推出正在写入的磁盘或选择 **“推出并睡眠”**时，会显示默认取消的警告。启用设置时，合盖可在busy或2秒clean callback超时后Force一次；空闲/仅显示器/forced sleep不会Force |
-| **退出占用应用并重试** | 单独推出失败时，若有*可退出的常规应用*占用磁盘,通知提供「退出应用并重试」按钮。点击后优雅退出 (不用 `forceTerminate`) → 重试推出 1 次。排除 Finder · 系统守护进程 · 自身 |
+| **写入时确认** | 写入期间单独推出或选择“推出并睡眠”时，DiskOUT 会先请你确认。默认选择为取消。 |
+| **退出应用并重试** | 磁盘因使用中而无法推出时，可以请求正在使用它的应用退出。DiskOUT 会跳过 Finder 和系统进程，最多等待 3 秒后再次尝试正常推出。 |
 | 查看正在使用驱动器的应用 | 显示在驱动器及其中存储的磁盘映像上打开了文件的应用。点击“刷新”或按 ⌘R 重新检查。 |
 | 推出全部 | 从菜单或用快捷键执行时也会检查已排除自动推出的驱动器。只正常推出空闲的驱动器，不强制卸载。 |
-| **推出并睡眠** | 按物理磁盘并行执行DA Whole normal；开启**允许强制卸载**后，busy或2秒内没有clean callback时执行一次`Whole|Force`。所有磁盘必须在10秒内clean成功才执行`pmset sleepnow`，并在真实wake时重新挂载同一物理介质 |
+| **推出并睡眠** | 并行推出各个物理磁盘。每次尝试时，只有在 10 秒内确认所有目标都已推出才会请求睡眠。磁盘正在使用时，可根据设置选择“强制推出并睡眠”。 |
 | 全局热键 (推出) | 默认 <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> (与 中/英 输入法无关,使用物理键码比较)。可在设置中修改 E 系列 preset(预设) |
 | 全局热键 (挂载) | 默认 <kbd>⌃</kbd><kbd>⌘</kbd><kbd>E</kbd> — 批量挂载未挂载的外置。可在设置中修改 |
 | 右键点击菜单栏图标或按住 Control 键点击 | 跳过已排除自动推出的驱动器和 Time Machine 磁盘，只正常推出空闲的驱动器。在设置 → 磁盘中关闭此选项后，右键点击将打开菜单。 |
 | **挂载未挂载的外置** | 当有候选时菜单自动显示"未挂载的外置"区域。点击 = 挂载,<kbd>⌘</kbd>+点击 = 挂载 + 在访达中打开 |
 | **挂载 / 未挂载状态一致性** | DiskOUT 通过 Disk Arbitration 获取已挂载和未挂载的驱动器列表。应用刚启动、列表尚未就绪时，会使用 `diskutil list -plist external` 查询。 |
 | **磁盘类型图标** | 通过 `diskutil info -plist` 确认 SD card 信号时使用 `sdcard` 图标,其他外置使用 `externaldrive` 系图标 |
-| **系统睡眠时**自动推出 | 在“设置”→“磁盘”中配置。idle sleep、Apple菜单/电源键以及active/unknown判定都会尝试整盘DA normal；来源判定只决定Force policy |
+| **暂停自动推出** | 在菜单中选择暂停 30 分钟、1 小时或 3 小时。仍可手动推出和挂载。 |
+| **系统睡眠时推出** | 仅尝试正常推出。合盖时的操作可单独设置。 |
+| **屏幕保护程序启动时推出** | 默认关闭。只正常推出空闲的驱动器。仅锁定屏幕不会触发推出。 |
 | **屏幕关闭时也自动推出** (可选) | 在“设置”→“磁盘”中配置，default OFF，适用于 `pmset sleep=0`。只做整盘 DA normal，成功的磁盘在屏幕唤醒后重新挂载 |
 | **wake / 屏幕亮起时重新挂载** | 只重新挂载由DiskOUT clean推出的同一物理磁盘。如果 enumerate(枚举) 不到,视为用户已分离,保持 silent |
 | **DMG / sparseimage 排除** | 已挂载映像通过 `hdiutil info -plist` 1 秒 timeout + `diskutil info` fallback,未挂载候选通过 `BusProtocol == "Disk Image"` 排除 |
-| 推出路径 | 手动、lid、idle、display、forced sleep及“推出并睡眠”等所有DiskOUT推出都从DA Whole normal开始。policy和设置允许的路径在busy或2秒clean无响应时，每个物理磁盘、每个episode最多执行一次Whole Force；断开和unknown error不会授权Force |
+| 合盖时播放推出结果提示音 | 默认关闭。用不同的声音提示正常推出完成、尝试强制推出、仍有驱动器挂载，以及推出失败或结果未确认。 |
 | 结果通知 | **静音** banner + 菜单栏图标 ✓ / ! / ✗ (统一为 circle 系符号)。只有不在时发生或 negative 结果 (失败 · 重新挂载失败 · sleep 推出失败) 才**保留在通知中心**,本人 trigger + 成功仅短暂显示 banner |
 | 并行推出 | 用 `DispatchGroup` 同时推出 N 个驱动器 |
 | **登录时自动启动** | 在“设置”→“通用”中配置。使用 `SMAppService.mainApp`；`.requiresApproval` 以混合状态和“需要授权”标签显示，并引导至系统设置 |
@@ -196,7 +192,7 @@ DiskOUT 的自动 (睡眠) 推出会先尝试正常 unmount,通常不会触发�
 | **快捷键冲突自动修正** | 推出 / 挂载 / 推出并睡眠的快捷键保存为相同 preset 时检测冲突 + 自动移到其他 preset + alert |
 | **快捷键与权限提示** | 全局快捷键无需辅助功能权限。菜单会提示注册冲突，并在通知权限被禁用时提供系统设置入口 |
 | **通知精细控制** | 可分别设置全部通知、成功通知和失败通知，默认全部开启。若 macOS 在“系统设置”中关闭了通知，应用会显示状态并可直接打开相应设置 |
-| **多语言 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 280 个 key。遍历完整的系统首选语言列表并选择第一个受支持语言，仅在全部不受支持时回退到英语。可在设置 → 通用 → Language 中选择跟随系统或明确指定语言 |
+| **多语言 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 300 个 key。遍历完整的系统首选语言列表并选择第一个受支持语言，仅在全部不受支持时回退到英语。可在设置 → 通用 → Language 中选择跟随系统或明确指定语言 |
 | **自动更新 (Sparkle 2)** | 24 小时周期后台检查。发现新版本时不弹出对话框,只在**菜单栏图标上显示小 systemRed `●` + 菜单内"更新到 X.Y.Z…"项 (带同色红点前缀)**(gentle reminder)。用户点击后,DiskOUT 会先关闭状态菜单并启动 Sparkle 检查,然后在检查中、更新提示以及无更新/错误模态窗口阶段,以有限次数重新请求前台显示。EdDSA(Ed25519) + Apple 代码签名双重验证。appcast 托管在 GitHub Pages,DMG 托管在 GitHub Releases — 免费运营 |
 | **按盘自动推出排除** | 在设置 → 磁盘中选择要排除的卷。 基于 Volume UUID (即使线缆插槽改变也保持)。仅影响自动路径,显式推出不受影响。 |
 | **Time Machine 自动保护** | 自动识别 TM 备份盘 (`Backups.backupdb` / `.com.apple.timemachine.donotpresent` 检查) → 首次出现时从自动推出中排除 + 1 次通知。菜单中显示时钟图标 + Time Machine 徽章 (macOS 14+,13 为括号标记) |
@@ -220,7 +216,7 @@ DiskOUT 的自动 (睡眠) 推出会先尝试正常 unmount,通常不会触发�
 | App Sandbox | **NO** (`ENABLE_APP_SANDBOX = NO`) |
 | 构建系统 | Xcodegen + xcodebuild |
 | 入口点 | `main.swift` (显式 `NSApplication.shared.run()`) |
-| 磁盘操作 | 所有推出都使用整盘Disk Arbitration normal。允许的路径在busy或2秒clean timeout后执行一次整盘Force。仅对相同BSD+连接世代+IOMedia ID在下一次wake重新挂载 |
+| 磁盘操作 | 先通过 Disk Arbitration 的 `kDADiskUnmountOptionWhole` 正常卸载整个物理磁盘。重新挂载前核对 BSD 名称、连接代次和 IOMedia 标识符。 |
 
 ### 文件结构
 
@@ -228,7 +224,7 @@ DiskOUT 的自动 (睡眠) 推出会先尝试正常 unmount,通常不会触发�
 diskOUT/
 ├── AppDelegate.swift            # 主逻辑 (diskutil 执行、菜单缓存、sleep/wake 处理)
 ├── LanguageRuntime.swift        # 语言协商、存储值验证和安全重启策略
-├── Localizable.xcstrings        # ko + en + ja + zh-Hans 翻译 (Xcode String Catalog,280 个 key)
+├── Localizable.xcstrings        # ko + en + ja + zh-Hans 翻译 (Xcode String Catalog,300 个 key)
 ├── main.swift                   # 显式 entry point (NSApp.run)
 ├── Info.plist                   # bundle metadata (xcodegen 自动生成)
 ├── DiskOUT.entitlements         # 空 plist。防止 project.yml 中 entitlements 明确指定的陷阱

@@ -27,6 +27,7 @@ private enum SettingsBehaviorPolicyTests {
         testShortcutUserChoiceWins()
         testShortcutStartupNormalization()
         testLegacyMigrationIsOrderIndependent()
+        testIndependentForceChoices()
         testForcedSleepEjectIsExplicitOptIn()
         testTimedAutoEjectPause()
         testLibraryLedgerWaitsForEveryExactOwner()
@@ -92,6 +93,29 @@ private enum SettingsBehaviorPolicyTests {
                "modern sleep value is preserved")
         expect(defaults.bool(forKey: SleepEjectSettingsMigration.lidKey) == true,
                "modern lid value is preserved")
+    }
+
+    private static func testIndependentForceChoices() {
+        let suite = "com.yongza.diskout.forcechoices.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = SleepEjectSettingsMigration.self
+        for legacy in [nil, true, false] as [Bool?] {
+            for savedLid in [nil, true, false] as [Bool?] {
+                defaults.set(legacy, forKey: keys.manualForceKey)
+                defaults.set(savedLid, forKey: keys.lidForceKey)
+                keys.migrate(in: defaults)
+                let expected = savedLid ?? legacy ?? true
+                expect(keys.allowsLidForce(in: defaults) == expected, "copy the prior opt-out only once")
+                expect(defaults.object(forKey: keys.manualForceKey) as? Bool == legacy, "keep the manual setting")
+                defaults.set(!expected, forKey: keys.manualForceKey)
+                keys.migrate(in: defaults)
+                expect(keys.allowsLidForce(in: defaults) == expected, "manual changes never alter lid authorization")
+            }
+        }
+        defaults.set(true, forKey: "ejectOnDisplaySleep")
+        keys.migrate(in: defaults)
+        expect(!defaults.bool(forKey: ScreenSaverEject.key), "a display opt-in does not imply saver opt-in")
     }
 
     private static func testTimedAutoEjectPause() {

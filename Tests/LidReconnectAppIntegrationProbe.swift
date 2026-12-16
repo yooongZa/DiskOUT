@@ -164,7 +164,13 @@ extension AppDelegate {
         var submitted = 0
         _ = authorizeLidSubmission(batch.lidGeneration, forced: false) { submitted += 1 }
         reconnectExpect(submitted == 1, "valid normal submission reaches the DA boundary")
-        SettingsStore.forceFallbackEnabled = false
+        SettingsStore.manualForceEnabled = false
+        SettingsStore.lidForceEnabled = true
+        var forceCount = 0
+        _ = authorizeLidSubmission(batch.lidGeneration, forced: true) { forceCount += 1 }
+        reconnectExpect(forceCount == 1, "manual force off must not disable the independent lid choice")
+        SettingsStore.manualForceEnabled = true
+        SettingsStore.lidForceEnabled = false
         _ = authorizeLidSubmission(batch.lidGeneration, forced: true) { submitted += 1 }
         reconnectExpect(submitted == 1, "force setting OFF rejects a queued force submission")
         _ = sleepEpisodeCoordinator.lidDidOpen()
@@ -194,6 +200,13 @@ extension AppDelegate {
 // Only the isolated integration binary substitutes the kernel syscall and recognizes its
 // own disposable disk image as an external SSD. All DA requests and inventories below are real.
 private enum ImageForceQA {
+    static var handoff = false
+    static var recovery: ManualEjectRecoveryAction?
+    static var sleepLaunches = 0
+    static var dialogs = 0
+    static var cancellations = 0
+    static var revoke = false
+    static var cues: [LidEjectCue] = []
     static var denyCall = 0
     static var calls = 0
     @available(macOS 26.0, *)
@@ -217,7 +230,12 @@ extension AppDelegate {
     fileprivate func verifyImageCommands(uuid: String, path: String) {
         let inventory = DAInventory.shared
         configureSSDMountDeferral()
+        if ProcessInfo.processInfo.environment["DISKOUT_QA_RESTART"] == "1" {
+            lidDiskMode = .closedForSleep
+            sleepEpisodeCoordinator.setInitialLidState(closed: true)
+        }
         inventory.start()
+        startClosedLidRecovery()
         var oldTarget: SleepRemountTarget?
         func reply(_ value: String) { print(value); fflush(stdout) }
         reply("READY")
@@ -229,6 +247,26 @@ extension AppDelegate {
             case "exclude": ExcludedVolumes.add(uuid); reply("ok")
             case let line where line.hasPrefix("exclude:"):
                 ExcludedVolumes.add(String(line.dropFirst("exclude:".count))); reply("ok")
+            case "handoff":
+                lidRecoveryWrites.sync {}
+                let saved = ClosedLidRemountRecord.read(from: .standard, bootSession: Self.currentBootSession(), lidClosed: true)
+                guard saved?.connections.count == 1 else { reply("missing record"); continue }
+                ImageForceQA.handoff = true
+                reply("saved")
+                return
+            case "restored":
+                RunLoop.main.run(until: Date().addingTimeInterval(1.1))
+                lidRecoveryWrites.sync {}
+                let saved = ClosedLidRemountRecord.read(from: .standard, bootSession: Self.currentBootSession(), lidClosed: true)
+                autoEjectStateLock.lock()
+                let count = sleepEpisodeCoordinator.pendingTargets.count
+                autoEjectStateLock.unlock()
+                reply("held=\(count) saved=\(saved?.connections.count ?? 0)")
+            case "real-open-handler":
+                applyLidDiskMode(.open)
+                lidRecoveryWrites.sync {}
+                RunLoop.main.run(until: Date().addingTimeInterval(3.5))
+                reply(UserDefaults.standard.object(forKey: ClosedLidRemountRecord.key) == nil ? "cleared" : "stale")
             case "refresh":
                 _ = inventory.automaticSleepVolumeSnapshot(selectedVolumePaths: [path])
                 reply("ok")
@@ -253,6 +291,7 @@ extension AppDelegate {
                 lidDiskMode = .open
                 autoEjectStateLock.lock()
                 let schedule = sleepEpisodeCoordinator.lidDidOpen()
+                saveClosedLidRecoveryLocked()
                 let work = schedule.flatMap { sleepEpisodeCoordinator.claimRemount($0.token) }
                 autoEjectStateLock.unlock()
                 for target in work?.disks ?? [] {
@@ -262,6 +301,160 @@ extension AppDelegate {
                 if let work { _ = sleepEpisodeCoordinator.finishRemount(work.token, canceledDisks: []) }
                 autoEjectStateLock.unlock()
                 reply("ok")
+            case "lid-copy-normal", "lid-copy-force", "lid-idle":
+                guard path.hasPrefix("/Volumes/DiskOUTQA-"),
+                      let first = inventory.automaticSleepVolumeSnapshot(selectedVolumePaths: [path])?.volumes.first,
+                      first.drive.volumeUUID == uuid, first.drive.url.path == path,
+                      first.identity.mountedVolumeBSDs.count == 1 else { reply("invalid copy target"); continue }
+                let enabled = command == "lid-copy-force"
+                ImageForceQA.denyCall = 0
+                ImageForceQA.calls = 0
+                SettingsStore.lidForceEnabled = enabled
+                SettingsStore.manualForceEnabled = !enabled
+                autoEjectStateLock.lock()
+                let generation = sleepEpisodeCoordinator.lidDidClose().generation
+                autoEjectStateLock.unlock()
+                let claims = SleepEpisodeForceClaimLedger()
+                let batch = ejectAllForSleep(operationID: "qa-controlled-lid", context: "lidCopy",
+                                             trigger: .lidClose, forceClaims: claims,
+                                             deadline: Date().addingTimeInterval(12),
+                                             selectedVolumePaths: [path], lidGeneration: generation)
+                ImageForceQA.cues = []
+                SettingsStore.lidSoundsEnabled = false
+                reportLidResult(batch, generation: generation, claims: claims)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                reconnectExpect(ImageForceQA.cues.isEmpty, "disabled sounds stay silent")
+                SettingsStore.lidSoundsEnabled = true
+                reportLidResult(batch, generation: generation, claims: claims)
+                reportLidResult(batch, generation: generation, claims: claims)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+                SettingsStore.lidSoundsEnabled = false
+                reconnectExpect(ImageForceQA.cues.count == 1, "one sound for duplicate completion")
+                let cue = ImageForceQA.cues.first
+                recordAutomaticUnmountTargets(batch.remountTargets, operationID: "qa-controlled-lid", reason: "clamshell")
+                reply("clean=\(batch.success.count) failed=\(batch.failure.count) force=\(ImageForceQA.calls) cue=\(cue.map { String(describing: $0) } ?? "none")")
+            case "lid-remaining":
+                // An excluded drive can still be pulled with the hub. No normal tone here.
+                guard let first = inventory.automaticSleepVolumeSnapshot(selectedVolumePaths: [path])?.volumes.first,
+                      first.drive.volumeUUID == uuid else { reply("missing fixture"); continue }
+                autoEjectStateLock.lock()
+                let generation = sleepEpisodeCoordinator.lidDidClose().generation
+                autoEjectStateLock.unlock()
+                ImageForceQA.cues = []
+                SettingsStore.lidSoundsEnabled = true
+                let empty = SleepEjectBatchResult(attempted: [], success: [], failure: [],
+                                                  remountTargets: [], manualAttemptID: nil)
+                reportLidResult(empty, generation: generation, claims: SleepEpisodeForceClaimLedger())
+                RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+                SettingsStore.lidSoundsEnabled = false
+                reply(ImageForceQA.cues == [.remaining] ? "remaining" : "unexpected cue")
+            case "late-refusal":
+                // Supply a pending request without submitting it. Complete it locally after
+                // the caller returns. A late busy callback has no live force submitter.
+                guard let first = inventory.automaticSleepVolumeSnapshot(selectedVolumePaths: [path])?.volumes.first,
+                      first.drive.volumeUUID == uuid, first.drive.url.path == path,
+                      let session = DASessionCreate(nil),
+                      let disk = DADiskCreateFromVolumePath(nil, session, URL(fileURLWithPath: path) as CFURL)
+                else { reply("invalid delayed target"); continue }
+                let id = first.identity
+                let token = SleepDAPhysicalToken(wholeDiskBSD: id.wholeDiskBSD, generation: id.generation,
+                                                 mediaRegistryEntryID: id.mediaRegistryEntryID)
+                let request = PendingSleepDAUnmount(session: session, disk: disk, token: token, target: path,
+                                                    force: false, modeLabel: "QA", inventory: inventory)
+                let ledger = ManualDiskResultLedger()
+                ledger.record(key: path, name: "QA", outcome: .pending)
+                let result = unmountRequestForSleep(volumePath: path,
+                    requestKey: .physicalDisk(bsd: id.wholeDiskBSD, generation: id.generation,
+                                              mediaRegistryEntryID: id.mediaRegistryEntryID),
+                    wholeDiskBSDName: id.wholeDiskBSD, expectedGeneration: id.generation,
+                    expectedMediaRegistryEntryID: id.mediaRegistryEntryID,
+                    expectedMountedVolumeBSDs: id.mountedVolumeBSDs, enforceProtectionClosure: false,
+                    allowForceFallback: true, forceClaims: SleepEpisodeForceClaimLedger(),
+                    context: "qa-late", deadline: Date().addingTimeInterval(0.05),
+                    preparedNormalRequest: .request(request),
+                    submissionAuthorizer: { _, _ in fatalError("no force submitter after a deadline") },
+                    allowTimeoutForce: false, onManualOutcome: { ledger.record(key: path, name: "QA", outcome: $0) })
+                reconnectExpect(result.awaitsPendingRequestTerminal, "pending normal must await macOS")
+                request.finishOnce(.callbackFailure(.busy, "QA"))
+                reply(ledger.snapshot.first?.outcome == .failed ? "settled" : "stuck")
+            case "sleep-disabled", "sleep-cancel", "sleep-revoke", "sleep-force":
+                guard path.hasPrefix("/Volumes/DiskOUTQA-"),
+                      let snapshot = inventory.automaticSleepVolumeSnapshot(selectedVolumePaths: [path]),
+                      snapshot.volumes.count == 1, let first = snapshot.volumes.first,
+                      first.drive.url.path == path, first.drive.volumeUUID == uuid,
+                      first.identity.mountedVolumeBSDs.count == 1 else { reply("target changed"); continue }
+                let hold = Darwin.open(path + "/sleep-hold", O_CREAT | O_RDWR, 0o600)
+                reconnectExpect(hold >= 0, "hold only the disposable image")
+                defer { Darwin.close(hold) }
+                let test = AppDelegate()
+                test.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+                test.statusItem.isVisible = false
+                defer { NSStatusBar.system.removeStatusItem(test.statusItem) }
+                let force = command == "sleep-force"
+                SettingsStore.manualForceEnabled = command != "sleep-disabled"
+                ImageForceQA.denyCall = 0
+                ImageForceQA.calls = 0
+                ImageForceQA.dialogs = 0
+                ImageForceQA.sleepLaunches = 0
+                ImageForceQA.revoke = command == "sleep-revoke"
+                ImageForceQA.cancellations = 0
+                ImageForceQA.recovery = (force || ImageForceQA.revoke) ? .force : .cancel
+                defer { ImageForceQA.recovery = nil }
+                test.ejectAndSleep(caller: "image")
+                let end = Date().addingTimeInterval(19)
+                while Date() < end {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+                    if ImageForceQA.dialogs > 0 && !test.manualDiskCommands.isBusy && test.inspectingRecoveryID == nil
+                        && (!force || test.manualOperationTitle == ManualDiskOutcome.forced.title) { break }
+                }
+                if !ImageForceQA.revoke {
+                    reconnectExpect(ImageForceQA.cancellations == (force ? 0 : 1), "no premature or duplicate cancellation")
+                }
+                if force && ImageForceQA.sleepLaunches == 1 {
+                    reconnectExpect(test.manualOperationTitle == ManualDiskOutcome.forced.title, "forced outcome visible")
+                    reconnectExpect(test.cancelArmedManualEjectAndSleep(reason: "qa"), "finish intercepted sleep")
+                }
+                reply("dialogs=\(ImageForceQA.dialogs) force=\(ImageForceQA.calls) sleep=\(ImageForceQA.sleepLaunches)")
+            case "manual-recovery":
+                // The driver verifies the UUID belongs to its own temporary image. The script
+                // also traps every request outside this exact path, UUID and operation ID.
+                guard let original = capturedManualIdentity(at: path),
+                      let first = inventory.automaticSleepVolumeSnapshot(selectedVolumePaths: [path])?.volumes
+                        .first(where: { $0.drive.url.path == path }),
+                      first.drive.volumeUUID == uuid, first.identity.mountedVolumeBSDs.count == 1
+                else { reply("target changed"); continue }
+                let hold = Darwin.open(path + "/manual-hold", O_CREAT | O_RDWR, 0o600)
+                reconnectExpect(hold >= 0, "hold a file open only on the disposable image")
+                defer { Darwin.close(hold) }
+                ImageForceQA.denyCall = 0
+                ImageForceQA.calls = 0
+                SettingsStore.lidForceEnabled = true
+                SettingsStore.manualForceEnabled = true
+                let normal = ManualDiskResultLedger()
+                let initial = manualWholeDiskUnmount(volumePath: path, expectedIdentity: original,
+                                                      manualResults: normal, operationID: "qa-explicit-manual")
+                let limit = Date().addingTimeInterval(5)
+                while normal.snapshot.first?.outcome == .pending && Date() < limit { Thread.sleep(forTimeInterval: 0.02) }
+                guard normal.snapshot.first?.outcome == .failed, normal.recoveryTargets.count == 1,
+                      let retry = normal.recoveryTargets.first, retry.path == path, ImageForceQA.calls == 0,
+                      original.matches(capturedManualIdentity(at: path)) else {
+                    reply("normal=\(initial) targets=\(normal.recoveryTargets.count) force=\(ImageForceQA.calls)")
+                    continue
+                }
+                func retryOnce(_ target: ManualEjectRetryTarget) -> ManualDiskOutcome {
+                    manualWholeDiskUnmount(volumePath: path, expectedIdentity: original,
+                                            manualResults: ManualDiskResultLedger(),
+                                            manualRecovery: .init(target: target, forceIfBusy: true),
+                                            operationID: "qa-explicit-manual")
+                }
+                let changed = ManualEjectRetryTarget(path: retry.path, name: retry.name, identity: retry.identity,
+                                                     mountedVolumeBSDs: retry.mountedVolumeBSDs.union(["unexpected"]))
+                reconnectExpect(retryOnce(changed) == .absent, "refuse changed partition set")
+                SettingsStore.manualForceEnabled = false
+                reconnectExpect(retryOnce(retry) == .absent && ImageForceQA.calls == 0, "respect revoked force consent")
+                SettingsStore.manualForceEnabled = true
+                let final = retryOnce(retry)
+                reply("normal=failed changed=rejected disabled=rejected retry=\(final) direct=\(ImageForceQA.calls)")
             case "direct", "permission", "partial-permission", "normal":
                 guard let identity = inventory.sleepIdentity(at: path),
                       let disk = DADiskCreateFromVolumePath(nil, DASessionCreate(nil)!, URL(fileURLWithPath: path) as CFURL),
@@ -301,7 +494,9 @@ extension AppDelegate {
 private enum LidReconnectQAMain {
     static func main() {
         let domain = Bundle.main.bundleIdentifier!
-        defer { UserDefaults.standard.removePersistentDomain(forName: domain) }
+        reconnectExpect(domain.hasPrefix("com.yongza.diskout.reconnect-qa."), "use only an isolated QA domain")
+        defer { if !ImageForceQA.handoff { UserDefaults.standard.removePersistentDomain(forName: domain) } }
+        SettingsStore.crashReportingEnabled = false
         UserDefaults.standard.set(false, forKey: "manageLibraryApps")
         UserDefaults.standard.set(false, forKey: "settings.notifications.enabled")
         LidCloseEject.enabled = true

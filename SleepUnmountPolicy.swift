@@ -223,6 +223,12 @@ final class SleepEpisodeForceClaimLedger: @unchecked Sendable {
     private let lock = NSLock()
     private var claimedPhysicalRequestKeys = Set<SleepUnmountGroupKey>()
 
+    var hasForceClaim: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !claimedPhysicalRequestKeys.isEmpty
+    }
+
     @discardableResult
     func claimForce(for requestKey: SleepUnmountGroupKey) -> Bool {
         guard case .physicalDisk = requestKey else { return false }

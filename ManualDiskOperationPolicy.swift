@@ -10,7 +10,20 @@ struct ManualDiskIdentity: Codable, Equatable, Sendable {
     func matches(_ current: ManualDiskIdentity?) -> Bool { self == current }
 }
 
-/// Captured from the original Eject All request, never reconstructed from a display name.
+/// The default button is always cancel. A recovery action belongs to the single refused
+/// request, not a setting that would authorize subsequent operations.
+enum ManualEjectRecoveryAction: Equatable, Sendable {
+    case cancel, quitAndRetry, force
+
+    static func choices(hasQuittableApps: Bool, allowsForce: Bool) -> [Self] {
+        var result: [Self] = [.cancel]
+        if hasQuittableApps { result.append(.quitAndRetry) }
+        if allowsForce { result.append(.force) }
+        return result
+    }
+}
+
+/// Captured from the original disk request, never reconstructed from a display name.
 struct ManualEjectRetryTarget: Equatable, Sendable {
     let path: String
     let name: String
@@ -20,6 +33,12 @@ struct ManualEjectRetryTarget: Equatable, Sendable {
     func matches(_ current: ManualDiskIdentity?, mountedVolumeBSDs currentVolumes: Set<String>) -> Bool {
         identity.matches(current) && mountedVolumeBSDs == currentVolumes
     }
+}
+
+/// Both recovery choices stay bound to the refused disk through the final fresh inventory.
+struct ManualEjectRecovery: Sendable {
+    let target: ManualEjectRetryTarget
+    let forceIfBusy: Bool
 }
 
 /// A command owns its reservation through confirmation dialogs and real OS completion.
@@ -216,11 +235,15 @@ final class ManualDiskResultLedger: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
     private var ejectTargets: [String: ManualEjectRetryTarget] = [:]
+    private var refusedPaths: Set<String> = []
     let batchScope: ManualBatchScope?
+    let requestsSleep: Bool
     private let onChange: ((ManualDiskResultLedger) -> Void)?
 
-    init(batchScope: ManualBatchScope? = nil, onChange: ((ManualDiskResultLedger) -> Void)? = nil) {
+    init(batchScope: ManualBatchScope? = nil, requestsSleep: Bool = false,
+         onChange: ((ManualDiskResultLedger) -> Void)? = nil) {
         self.batchScope = batchScope
+        self.requestsSleep = requestsSleep
         self.onChange = onChange
     }
 
@@ -229,12 +252,35 @@ final class ManualDiskResultLedger: @unchecked Sendable {
         ejectTargets[target.path] = target
     }
 
+    /// Only terminal busy refusals may contribute to an explicit Eject and Sleep retry.
+    /// One physical request can account for several mounted volume paths.
+    func rememberBusyRefusal(_ target: ManualEjectRetryTarget, paths: [String]) {
+        lock.lock(); defer { lock.unlock() }
+        guard batchScope == nil, paths.contains(target.path) else { return }
+        ejectTargets[target.path] = target
+        refusedPaths.formUnion(paths)
+    }
+
+    var sleepRecoveryTargets: [ManualEjectRetryTarget] {
+        lock.lock(); defer { lock.unlock() }
+        guard requestsSleep, batchScope == nil, !refusedPaths.isEmpty,
+              entries.values.allSatisfy({ $0.outcome.succeeded || $0.outcome == .failed }),
+              Set(entries.filter { $0.value.outcome == .failed }.keys) == refusedPaths else { return [] }
+        return ejectTargets.values.filter { refusedPaths.contains($0.path) }.sorted { $0.path < $1.path }
+    }
+
     /// Re-evaluate after late callbacks. Pending requests and unidentified failures cannot retry.
     var failedEjectTargets: [ManualEjectRetryTarget] {
         lock.lock(); defer { lock.unlock() }
         guard !entries.values.contains(where: { $0.outcome == .pending }) else { return [] }
         return ejectTargets.values.filter { entries[$0.path]?.outcome == .failed }
             .sorted { $0.path < $1.path }
+    }
+
+    /// Batches expose their existing normal retry only. For individual and Eject and Sleep
+    /// commands only a terminal busy refusal registers a target, including a late callback.
+    var recoveryTargets: [ManualEjectRetryTarget] {
+        batchScope == nil ? failedEjectTargets : []
     }
 
     func record(key: String, name: String, outcome: ManualDiskOutcome) {

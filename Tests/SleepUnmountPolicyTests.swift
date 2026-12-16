@@ -462,8 +462,10 @@ private enum SleepUnmountPolicyTests {
         )
         let firstEpisode = SleepEpisodeForceClaimLedger()
 
+        expect(!firstEpisode.hasForceClaim, "new lid close has no force activity")
         expect(firstEpisode.claimForce(for: key),
                "the first force claimant for a physical request must win")
+        expect(firstEpisode.hasForceClaim, "a late normal response cannot hide a force attempt")
         expect(!firstEpisode.claimForce(for: key),
                "the same physical request must not claim force twice in one episode")
         expect(firstEpisode.claimForce(for: replacement),

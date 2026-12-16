@@ -99,9 +99,9 @@ Mount/eject operations are heavily restricted in the sandbox environment. Stabil
 <details>
 <summary><b>Is it safe? Any risk of data loss?</b></summary>
 
-Every DiskOUT-managed eject starts with a physical whole-disk normal unmount through Disk Arbitration using `kDADiskUnmountOptionWhole`. With Allow Force Unmount enabled, individual eject, Eject and Sleep, and lid close make one `Whole|Force` attempt after a busy response or 2 seconds without a clean callback. Idle, display, and forced sleep never use Force. A cleanly unmounted exact physical disk is remounted at the next wake if it is still connected.
+DiskOUT first tries to eject the entire physical disk normally. If macOS reports that a drive is busy during an individual eject or **Eject and Sleep**, DiskOUT can offer a force eject. If you choose it, DiskOUT retries normally and makes one force attempt only for disks that macOS still reports as busy.
 
-If even force unmount fails, the disk is left alone — we won't risk data corruption with a hard eject.
+**Allow force eject on lid close** is on for new installations. With this setting on, closing the lid allows one force attempt if the disk is busy or macOS has not responded to the normal request within 2 seconds. **Forcing an eject can interrupt a copy and damage files.**
 
 </details>
 
@@ -136,12 +136,7 @@ Current builds are Apple Silicon only. No Intel builds planned.
 <details>
 <summary><b>I'm still seeing "improperly ejected" warnings</b></summary>
 
-DiskOUT's sleep eject tries a normal unmount first, so this notification usually doesn't appear. When it does, common causes:
-
-- **The disk is busy or normal completion is late**: when **Allow Force Unmount** is on, individual eject, Eject and Sleep, and lid close make one `Whole|Force` attempt after busy or 2 seconds without a clean callback. Idle, display, and forced sleep never use Force
-- **macOS started ejecting first**: another system component beat us to it before sleep
-
-Fix: quit the app holding the external before sleeping, or turn **Allow Force Unmount** off in Settings.
+macOS may warn you if a drive is busy or you disconnect it before ejection finishes. Finish copying files and backing up, then close apps using the drive. Before moving your Mac, eject the drive from the menu with the lid open and wait for confirmation before unplugging it.
 
 </details>
 
@@ -150,8 +145,7 @@ Fix: quit the app holding the external before sleeping, or turn **Allow Force Un
 ## Known limitations
 
 - In **clamshell mode**, closing the lid while using an external display keeps drives mounted. Reconnected SSDs mount as usual. System sleep still follows your sleep settings.
-- **Sleep-origin attribution**: public macOS IOKit notifications do not identify the exact requester. DiskOUT still runs Whole normal for active/unknown classifications; attribution only decides whether Force is authorized.
-- **Busy drives**: individual eject, Eject and Sleep, and lid close may try one force unmount after busy or a 2-second clean-callback timeout, so work still in progress can be interrupted. Idle, display, and forced sleep remain normal Whole only.
+- **Remote work with a virtual display**. DiskOUT ignores displays it identifies as virtual when checking for an external monitor. With the lid closed and only a virtual display active, even a manually mounted SSD may be ejected again. Before mounting it, choose **Pause Auto-Eject** in the menu or turn off **Eject on lid close** in Settings → Disks.
 - **Cable disconnected before clean completion**: unplugging before the clean callback or after an eject failure can still produce the macOS improper-eject warning. Disconnect only after success is confirmed.
 - **Remount reliability**: Only the exact physical disks that DiskOUT cleanly unmounted are remounted at the next wake. Physically removed disks can't be remounted by software.
 
@@ -173,22 +167,24 @@ See the [release notes](https://github.com/yooongZa/DiskOUT/releases) for techni
 | **Read/write activity indicator** | When read or write I/O is active on an external, a small systemBlue `●` appears next to the menu bar number + a "Reading / Writing — don't disconnect" tooltip (color-distinct from the red update dot). In the menu, the blue `●` appears **only next to the busy disk** — and the tooltip distinguishes reading / writing / both. Polls physical-disk I/O counters (IORegistry) every 1.5 s; volume→physical mapping via parent-walk handles RAID / APFS-synthesized / direct uniformly. Reads use a higher threshold to avoid background-indexing false positives. After an eject, once the updated mounted inventory and physical mapping are resolved, activity for the ejected disk is removed while the state of other mounted disks is preserved. Runs only while externals are present (battery) |
 | **Disk capacity / usage** | Free space appears beside the drive name. Hover over the row to see the percentage used. |
 | Open in Finder / individual eject | Click the drive name to open it in Finder. Use the eject button, right-click or Control-click to eject that drive. |
-| **Confirm eject while writing** | Ejecting one disk or choosing **Eject and Sleep** while a disk is being written shows a warning with Cancel as the default. With the setting enabled, lid close can force once after busy or a 2-second clean-callback timeout; idle/display/forced sleep never forces |
-| **Quit blocker & retry** | If ejecting one drive fails, if a *quittable regular app* is holding the disk, the notification offers a "Quit apps and retry" button → graceful quit (never `forceTerminate`) → one eject retry. Excludes Finder, system daemons, and itself |
+| **Confirm eject while writing** | If a drive is being written to, DiskOUT asks before an individual eject or Eject and Sleep. Cancel is the default. |
+| **Quit apps and retry** | If macOS reports a busy drive, you can ask the apps using it to quit. DiskOUT skips Finder and system processes, waits up to 3 seconds, then retries a normal eject. |
 | Apps Using Drives | See which apps have files open on a drive or in disk images stored on it. Click Refresh or press ⌘R to check again. |
 | Eject All | The menu command and shortcut include drives excluded from automatic ejection. They only eject idle drives and never force an unmount. |
-| **Eject and Sleep** | Runs DA Whole normal requests per physical disk in parallel. With **Allow Force Unmount** enabled, busy or 2 seconds without a clean callback starts one `Whole|Force` request. All disks must report clean within 10 seconds before `pmset sleepnow`; clean exact media are remounted at the real wake |
+| **Eject and Sleep** | DiskOUT ejects physical disks in parallel and requests sleep only if all targets are confirmed ejected within 10 seconds of each attempt. For busy drives, you can choose **Force Eject and Sleep** if enabled. |
 | Global hotkey (eject) | Default <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd> (IME-independent, physical key code comparison). Preset configurable in settings |
 | Global hotkey (mount) | Default <kbd>⌃</kbd><kbd>⌘</kbd><kbd>E</kbd> — bulk mount unmounted externals. Configurable |
 | Right-click or Control-click the menu bar icon | Eject idle drives without forcing an unmount. Excluded drives and Time Machine disks stay mounted. Turn this off in Settings → Disks to open the menu instead. |
 | **Mount unmounted externals** | Auto-shown menu section when candidates exist. Click = mount, <kbd>⌘</kbd>+click = mount + open in Finder |
 | **Mount state consistency** | DiskOUT reads mounted and unmounted drives from Disk Arbitration. At startup, it uses `diskutil list -plist external` until the list is ready. |
 | **Disk-type icons** | `sdcard` icon when `diskutil info -plist` confirms SD card signals, `externaldrive` family otherwise |
-| **Eject on system sleep** | Configure in Settings → Disks. Idle sleep, Apple-menu/power-key sleep, and active/unknown classifications all try whole-disk DA normal. Attribution only selects the Force policy |
+| **Pause Auto-Eject** | Pause for 30 minutes, 1 hour, or 3 hours from the menu. Manual eject and mount remain available. |
+| **Eject on system sleep** | Uses normal ejection only. Lid close has its own setting. |
+| **Eject when the screen saver starts** | Off by default. Only idle drives are ejected normally. Locking the screen alone does not trigger an eject. |
 | **Eject on display sleep (optional)** | Configure in Settings → Disks, default OFF. Designed for `pmset sleep=0` setups. Whole-disk DA normal only; successful disks remount when the display wakes |
 | **Remount on wake / display wake** | Only the exact physical disks cleanly ejected by DiskOUT get remounted. If enumeration fails, treated as user-removed and stays silent |
 | **DMG / sparseimage exclusion** | Mounted images filtered via `hdiutil info -plist` (1s timeout) + `diskutil info` fallback. Unmounted candidates excluded by `BusProtocol == "Disk Image"` |
-| Eject path | Every DiskOUT eject—manual, lid, idle, display, forced sleep, and Eject and Sleep—starts with DA Whole normal. A policy-authorized path with **Allow Force Unmount** enabled submits at most one Whole Force request per physical disk and episode after busy or 2 seconds without a clean callback. Disconnect and unknown errors do not authorize Force |
+| Play eject sounds on lid close | Off by default. Distinct sounds indicate normal completion, a force attempt, drives remaining, or a failed or unconfirmed eject. |
 | Result notifications | **Silent** banner + menu bar icon ✓ / ! / ✗ (unified circle-family symbols). Only negative outcomes (failures, remount failures, sleep eject failures) or background events are kept in Notification Center; user-triggered successes show a brief banner only |
 | Parallel eject | `DispatchGroup` for N drives ejected concurrently |
 | **Launch at login** | Configure in Settings → General. Uses `SMAppService.mainApp`; `.requiresApproval` appears as a mixed state with a “needs approval” label and a link to System Settings |
@@ -196,7 +192,7 @@ See the [release notes](https://github.com/yooongZa/DiskOUT/releases) for techni
 | **Hotkey conflict auto-fix** | If eject / mount / eject-and-sleep would share the same preset, the conflict is detected + one is auto-moved + alerted |
 | **Shortcut and permission hints** | Global shortcuts work without Accessibility permission. The menu reports registration conflicts and links to System Settings when notification permission is blocked |
 | **Fine-grained notification toggles** | Separate toggles for all / success / failure notifications. All ON by default. If macOS blocks notifications, Settings shows the status and opens the relevant System Settings page |
-| **Localization (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` with 280 keys. The app checks the full system language preference list and picks the first supported language, falling back to English only when none match. Settings → General → Language supports system default or an explicit override |
+| **Localization (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` with 300 keys. The app checks the full system language preference list and picks the first supported language, falling back to English only when none match. Settings → General → Language supports system default or an explicit override |
 | **Auto-update (Sparkle 2)** | 24h background check. On new version, no modal — just a small systemRed `●` in the menu bar + an "Update to X.Y.Z…" menu item with the same red-dot prefix (gentle reminder). On click, DiskOUT closes the status menu, starts the Sparkle check, and makes bounded foreground requests for the checking, update-presentation, and no-update/error modal stages. EdDSA(Ed25519) + Apple Code Signing double verification. Appcast on GitHub Pages, DMG on GitHub Releases — free hosting |
 | **Per-disk auto-eject exclude** | Select volumes in Settings → Disks. Volume UUID-based (survives cable/port changes). Affects auto path only — explicit eject still works |
 | **Time Machine auto-protect** | TM backup disks auto-detected (`Backups.backupdb` / `.com.apple.timemachine.donotpresent`) → excluded from auto-eject on first sighting + 1 notification. Menu shows clock icon + a Time Machine badge (macOS 14+; parenthetical on 13) |
@@ -220,7 +216,7 @@ See the [release notes](https://github.com/yooongZa/DiskOUT/releases) for techni
 | App Sandbox | **NO** (`ENABLE_APP_SANDBOX = NO`) |
 | Build system | Xcodegen + xcodebuild |
 | Entry point | `main.swift` (explicit `NSApplication.shared.run()`) |
-| Disk ops | All ejects use whole-disk Disk Arbitration normal. Authorized paths use one whole-disk Force after busy or a 2-second clean timeout. Clean exact BSD + connection generation + IOMedia identities are remounted at the next wake |
+| Disk operations | DiskOUT first requests a normal whole-disk unmount through Disk Arbitration with `kDADiskUnmountOptionWhole`. Before remounting, it checks the BSD name, connection generation, and IOMedia ID. |
 
 ### Files
 
@@ -228,7 +224,7 @@ See the [release notes](https://github.com/yooongZa/DiskOUT/releases) for techni
 diskOUT/
 ├── AppDelegate.swift            # Main logic (diskutil exec, menu cache, sleep/wake handling)
 ├── LanguageRuntime.swift        # language negotiation, stored-value validation, safe relaunch policy
-├── Localizable.xcstrings        # ko + en + ja + zh-Hans translations (Xcode String Catalog, 280 keys)
+├── Localizable.xcstrings        # ko + en + ja + zh-Hans translations (Xcode String Catalog, 300 keys)
 ├── main.swift                   # Explicit entry point (NSApp.run)
 ├── Info.plist                   # bundle metadata (xcodegen generated)
 ├── DiskOUT.entitlements         # empty plist. Prevents entitlements pitfalls in project.yml

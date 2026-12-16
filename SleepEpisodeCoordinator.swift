@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 enum SystemWakeBoundarySourcePolicy {
     /// IOKit and NSWorkspace can deliver the same wake in different orders. Once IOKit is active,
@@ -11,6 +12,7 @@ enum SystemWakeBoundarySourcePolicy {
 enum RemountWakeBoundarySource: Equatable, Sendable {
     case system
     case screen
+    case screenSaverStopped
 }
 
 enum WakeMountWaitEvent: Equatable, Sendable {
@@ -75,6 +77,7 @@ enum SleepEjectTrigger: Equatable, Sendable {
     case systemForced
     case systemIdle
     case displaySleep
+    case screenSaver(UInt64)
     case ejectAndSleep
     case powerOff
     case unknownSystemSleep
@@ -93,17 +96,15 @@ enum SleepEjectTrigger: Equatable, Sendable {
         true
     }
 
-    var allowsForceFallback: Bool {
+    /// Manual recovery is scoped to the explicitly confirmed busy disks. Neither the persisted
+    /// manual preference nor a timeout grants consent by itself.
+    func effectiveForceFallback(lidEnabled: Bool, confirmedManualRetry: Bool) -> Bool {
         switch self {
-        case .lidClose, .ejectAndSleep:
-            return true
-        case .systemForced, .systemIdle, .displaySleep, .powerOff, .unknownSystemSleep:
+        case .lidClose: return lidEnabled
+        case .ejectAndSleep: return confirmedManualRetry
+        case .systemForced, .systemIdle, .displaySleep, .screenSaver, .powerOff, .unknownSystemSleep:
             return false
         }
-    }
-
-    func effectiveForceFallback(masterEnabled: Bool) -> Bool {
-        masterEnabled && allowsForceFallback
     }
 
     var logLabel: String {
@@ -112,6 +113,7 @@ enum SleepEjectTrigger: Equatable, Sendable {
         case .systemForced: return "systemForced"
         case .systemIdle: return "systemIdle"
         case .displaySleep: return "displaySleep"
+        case .screenSaver: return "screenSaver"
         case .ejectAndSleep: return "ejectAndSleep"
         case .powerOff: return "powerOff"
         case .unknownSystemSleep: return "unknownSystemSleep"
@@ -126,7 +128,7 @@ enum SleepEjectTrigger: Equatable, Sendable {
         switch self {
         case .lidClose, .systemForced, .systemIdle, .unknownSystemSleep:
             return true
-        case .displaySleep, .ejectAndSleep, .powerOff:
+        case .displaySleep, .screenSaver, .ejectAndSleep, .powerOff:
             return false
         }
     }
@@ -148,6 +150,75 @@ enum SleepLidAttributionPolicy {
         guard let closedAtNanoseconds,
               nowNanoseconds >= closedAtNanoseconds else { return false }
         return nowNanoseconds - closedAtNanoseconds < windowNanoseconds
+    }
+}
+
+enum LidUnmountVerification: Equatable, Sendable {
+    case clear, remaining, unknown
+}
+
+/// Only positive evidence for the complete set of mounted disks can produce a normal tone.
+enum LidEjectCue: Int, CaseIterable, Sendable {
+    case normal, forced, remaining, failed
+
+    /// Disk Arbitration can publish a new mount between verification and the main-thread sound.
+    func rechecked(inventoryUnchanged: Bool, unmountActive: Bool, forceClaimed: Bool) -> Self {
+        guard self == .normal || self == .forced else { return self }
+        guard inventoryUnchanged, !unmountActive else { return .failed }
+        return forceClaimed ? .forced : self
+    }
+
+    static func result(attempted: Int, successful: Int, failed: Bool,
+                       confirmedPhysicalTargets: Int, forceUsed: Bool,
+                       verification: LidUnmountVerification) -> Self? {
+        guard !failed, attempted == successful, verification != .unknown else { return .failed }
+        if verification == .remaining { return .remaining }
+        guard attempted > 0 else { return nil }
+        guard confirmedPhysicalTargets > 0 else { return .failed }
+        return forceUsed ? .forced : .normal
+    }
+}
+
+/// A remote desktop can be the only active display while the lid is closed.
+/// Its presence must not count as connecting a dock or opening the lid.
+struct LidDisplay {
+    let builtIn: Bool
+    let virtual: Bool?
+    let active: Bool
+    let mirrored: Bool
+    let asleep: Bool
+
+    // CoreDisplay metadata is optional, even on a supported OS. Preserve the
+    // previous external-monitor policy when the driver omits this attribute.
+    private typealias CopyInfo = @convention(c) (CGDirectDisplayID) -> Unmanaged<CFDictionary>?
+    private static let copyInfo: CopyInfo? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
+                                 "CoreDisplay_DisplayCreateInfoDictionary") else { return nil }
+        return unsafeBitCast(symbol, to: CopyInfo.self)
+    }()
+
+    static func read(_ id: CGDirectDisplayID) -> Self {
+        let builtIn = CGDisplayIsBuiltin(id) != 0
+        var virtual: Bool?
+        if !builtIn {
+            let info = copyInfo?(id)?.takeRetainedValue() as NSDictionary?
+            virtual = (info?["kCGDisplayIsVirtualDevice"] as? NSNumber)?.boolValue
+            // Only the exact display identities used by our two local builds.
+            if virtual == nil, CGDisplayVendorNumber(id) == 4711 {
+                switch (CGDisplayModelNumber(id), CGDisplaySerialNumber(id)) {
+                case (2202, 271022), (2101, 271016): virtual = true
+                default: break
+                }
+            }
+        }
+        return Self(builtIn: builtIn, virtual: virtual, active: CGDisplayIsActive(id) != 0,
+                    mirrored: CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay,
+                    asleep: CGDisplayIsAsleep(id) != 0)
+    }
+
+    static func externalStatus(_ displays: [Self]) -> (online: Bool, active: Bool) {
+        let external = displays.filter { !$0.builtIn && $0.virtual != true }
+        return (!external.isEmpty, external.contains { $0.active || ($0.mirrored && !$0.asleep) })
     }
 }
 
@@ -180,6 +251,49 @@ struct SleepRemountTarget: Hashable, Sendable, Comparable {
             return lhs.physicalGeneration < rhs.physicalGeneration
         }
         return lhs.mediaRegistryEntryID < rhs.mediaRegistryEntryID
+    }
+}
+
+/// Process-local DA generations do not survive an update. Only reconnect a saved
+/// unmounted external device to a *new* generation after matching the boot and media.
+struct ClosedLidRemountRecord: Codable, Equatable, Sendable {
+    static let key = "diskout.closedLidRemount.v1"
+    struct Connection: Codable, Hashable, Sendable {
+        let wholeDiskBSD: String
+        let mediaRegistryEntryID: UInt64
+
+        init(_ target: SleepRemountTarget) {
+            wholeDiskBSD = target.wholeDiskBSD
+            mediaRegistryEntryID = target.mediaRegistryEntryID
+        }
+    }
+    let bootSession: UUID
+    let connections: Set<Connection>
+
+    init?(bootSession: UUID?, lidClosed: Bool, pending: Set<SleepRemountTarget>) {
+        guard let bootSession, lidClosed, !pending.isEmpty else { return nil }
+        self.bootSession = bootSession
+        connections = Set(pending.map(Connection.init))
+    }
+
+    static func read(from defaults: UserDefaults, bootSession: UUID?, lidClosed: Bool) -> Self? {
+        guard lidClosed, let bootSession, let data = defaults.data(forKey: key),
+              let record = try? PropertyListDecoder().decode(Self.self, from: data),
+              record.bootSession == bootSession, !record.connections.isEmpty else { return nil }
+        return record
+    }
+
+    static func save(_ record: Self?, in defaults: UserDefaults) {
+        if let record, let data = try? PropertyListEncoder().encode(record) {
+            defaults.set(data, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    func matches(_ target: SleepRemountTarget, mountedWholeDisks: Set<String>) -> Bool {
+        target.mediaRegistryEntryID != 0 && !mountedWholeDisks.contains(target.wholeDiskBSD)
+            && connections.contains(Connection(target))
     }
 }
 
@@ -368,6 +482,67 @@ struct SleepEpisodeCoordinator: Sendable {
     /// its matching open/wake edge. A failed manual Eject and Sleep must not drain that ledger.
     private(set) var lidEjectEpisodeActive = false
     private(set) var displayEjectEpisodeActive = false
+    private var displayAsleep = false
+    private var nextSaverGeneration: UInt64 = 0
+    private(set) var screenSaverGeneration: UInt64?
+    private var saverStopObserved = false
+    private var displayGeneration: UInt64 = 0
+    private var displayRefreshPending = false
+
+    /// Preserve pending targets when the saver restarts before the wake timer fires.
+    mutating func screenSaverDidStart() -> UInt64? {
+        guard screenSaverGeneration == nil, !isLidClosed, !systemSleepAwaitingWake, !displayAsleep else { return nil }
+        nextSaverGeneration &+= 1
+        screenSaverGeneration = nextSaverGeneration
+        saverStopObserved = false
+        remountRequested = false
+        scheduledRemount = nil
+        activeRemount = nil
+        return nextSaverGeneration
+    }
+
+    func canSubmitScreenSaverEject(_ generation: UInt64) -> Bool {
+        screenSaverGeneration == generation && !isLidClosed && !systemSleepAwaitingWake
+    }
+
+    mutating func screenSaverDidStop() -> Bool {
+        guard screenSaverGeneration != nil else { return false }
+        screenSaverGeneration = nil
+        saverStopObserved = true
+        return !displayAsleep
+    }
+
+    /// Observe display-off even when the user only enabled the saver. A saver stopping
+    /// as the panel powers off is not a wake.
+    @discardableResult
+    mutating func displayDidSleep() -> UInt64 {
+        if !displayAsleep { displayGeneration &+= 1 }
+        displayAsleep = true
+        // Stop can precede both display-off and the first unmount callback. Invalidate
+        // even an already claimed timer without inspecting log labels or pending targets.
+        if waitingForSaver {
+            scheduledRemount = nil
+            activeRemount = nil
+        }
+        return displayGeneration
+    }
+
+    private var waitingForSaver: Bool { screenSaverGeneration != nil || (displayAsleep && saverStopObserved) }
+
+    var currentDisplayGeneration: UInt64? { displayAsleep ? displayGeneration : nil }
+
+    mutating func reserveDisplayRefresh(_ generation: UInt64) -> Bool {
+        guard currentDisplayGeneration == generation, !displayRefreshPending else { return false }
+        displayRefreshPending = true
+        return true
+    }
+
+    mutating func consumeDisplayRefresh(_ generation: UInt64) -> Bool {
+        guard currentDisplayGeneration == generation, displayRefreshPending else { return false }
+        displayRefreshPending = false
+        return !isLidClosed && !systemSleepAwaitingWake
+    }
+
     /// Set at the ordered system-will-sleep edge and cleared only by the matching full wake.
     /// WillNotSleep belongs to a prior CanSystemSleep attempt and must not clear this state. Screen
     /// wake during this interval is DarkWake UI, not permission to consume remount targets.
@@ -441,6 +616,9 @@ struct SleepEpisodeCoordinator: Sendable {
     }
 
     mutating func displayDidWake() {
+        displayAsleep = false
+        displayRefreshPending = false
+        saverStopObserved = false
         displayEjectEpisodeActive = false
     }
 
@@ -449,6 +627,7 @@ struct SleepEpisodeCoordinator: Sendable {
     var hasAutomaticLibraryAppRelaunchOwner: Bool {
         lidEjectEpisodeActive
             || displayEjectEpisodeActive
+            || waitingForSaver
             || !pending.isEmpty
             || scheduledRemount != nil
             || !claimed.isEmpty
@@ -506,9 +685,12 @@ struct SleepEpisodeCoordinator: Sendable {
             systemSleepAwaitingWake = false
         case .screen:
             guard !systemSleepAwaitingWake else { return nil }
+        case .screenSaverStopped:
+            guard !systemSleepAwaitingWake, !displayAsleep, !waitingForSaver else { return nil }
         }
         guard !isLidClosed else { return nil }
-        activateNextWakeTargets()
+        // Dismissing a saver alone must not undo a deliberate manual eject.
+        if source != .screenSaverStopped { activateNextWakeTargets() }
         remountRequested = true
         return makeScheduleIfNeeded()
     }
@@ -522,7 +704,7 @@ struct SleepEpisodeCoordinator: Sendable {
     mutating func claimRemount(_ token: RemountToken) -> RemountWork? {
         guard scheduledRemount == token,
               activeRemount == nil,
-              !isLidClosed,
+              !isLidClosed, !waitingForSaver,
               !systemSleepAwaitingWake,
               remountRequested,
               !pending.isEmpty else { return nil }
@@ -538,7 +720,7 @@ struct SleepEpisodeCoordinator: Sendable {
     }
 
     func isRemountAllowed(_ token: RemountToken) -> Bool {
-        activeRemount == token && !isLidClosed && !systemSleepAwaitingWake
+        activeRemount == token && !isLidClosed && !systemSleepAwaitingWake && !waitingForSaver
     }
 
     /// lid가 다시 닫혀 중단한 disk만 requeue한다. 성공/사용자 분리/mount 실패는 기존처럼 종료한다.
@@ -564,7 +746,7 @@ struct SleepEpisodeCoordinator: Sendable {
 
     private mutating func makeScheduleIfNeeded() -> RemountSchedule? {
         guard remountRequested,
-              !isLidClosed,
+              !isLidClosed, !waitingForSaver,
               !systemSleepAwaitingWake,
               !pending.isEmpty,
               scheduledRemount == nil,

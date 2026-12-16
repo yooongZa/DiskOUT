@@ -1,6 +1,258 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Force Eject and Sleep": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Force Eject and Sleep" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "강제 추출하고 잠자기" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "強制的に取り出してスリープ" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "强制推出并睡眠" } }
+      }
+    },
+    "Your Mac will sleep only after all drives are ejected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Your Mac will sleep only after all drives are ejected." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "모든 드라이브를 추출하면 Mac이 잠자기에 들어갑니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "すべてのドライブを取り出すと、Mac がスリープします。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "所有驱动器推出后，Mac 才会进入睡眠。" } }
+      }
+    },
+    "Eject not confirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Eject not confirmed" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "추출 완료 미확인" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "取り出し完了を確認できませんでした" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "未能确认已推出" } }
+      }
+    },
+    "Drives not confirmed ejected before sleep": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Drives not confirmed ejected before sleep" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "잠자기 전에 추출을 마치지 못한 드라이브" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "スリープ前に取り出しを確認できなかったドライブ" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "睡眠前未能确认已推出的驱动器" } }
+      }
+    },
+    "Allow force eject on lid close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Allow force eject on lid close" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "덮개를 닫을 때 강제 추출 허용" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "蓋を閉じたときに強制取り出しを許可" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "合盖时允许强制推出" } }
+      }
+    },
+    "Close any open files or stop the copy, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Close any open files or stop the copy, then try again." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "열린 파일을 닫거나 복사를 중단한 뒤 다시 시도하세요." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "開いているファイルを閉じるかコピーを停止してから、もう一度お試しください。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请关闭打开的文件或停止复制，然后重试。" } }
+      }
+    },
+    "Disk operation completed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Disk operation completed" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "디스크 작업 완료" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ディスクの操作が完了しました" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "磁盘操作已完成" } }
+      }
+    },
+    "Eject when the screen saver starts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Eject when the screen saver starts" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "화면 보호기가 시작될 때 추출" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "スクリーンセーバの開始時に取り出す" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "屏幕保护程序启动时推出" } }
+      }
+    },
+    "Ejecting can interrupt a copy. Finish or stop it first, or try a normal eject without forcing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Ejecting can interrupt a copy. Finish or stop it first, or try a normal eject without forcing." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "추출하면 복사가 중단될 수 있습니다. 복사를 마치거나 중단한 뒤 추출하세요. 지금은 정상 추출만 시도할 수 있습니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "取り出すとコピーが中断する場合があります。コピーの完了を待つか停止してください。今すぐ通常の取り出しを試すこともできます。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "推出可能会中断复制。请先完成或停止复制，也可以先尝试正常推出。" } }
+      }
+    },
+    "Force Eject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Force Eject" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "강제 추출" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "強制的に取り出す" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "强制推出" } }
+      }
+    },
+    "Force eject affects the entire disk. It can interrupt a copy, lose unsaved changes or damage files.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Force eject affects the entire disk. It can interrupt a copy, lose unsaved changes or damage files." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "강제로 추출하면 이 디스크의 모든 볼륨이 분리됩니다. 복사가 중단되거나 저장하지 않은 작업을 잃을 수 있고, 파일이 손상될 수 있습니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "強制的に取り出すと、ディスク上のすべてのボリュームが外れます。コピーが中断し、未保存の変更が失われたり、ファイルが破損したりするおそれがあります。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "强制推出会断开此磁盘上的所有宗卷，可能导致复制中断、未保存的更改丢失或文件损坏。" } }
+      }
+    },
+    "If a drive is busy, you can choose to force eject it during individual eject or Eject and Sleep. Eject All and right-click never force eject.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "If a drive is busy, you can choose to force eject it during individual eject or Eject and Sleep. Eject All and right-click never force eject." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "개별 추출과 ‘추출하고 잠자기’에서 디스크가 사용 중이면 강제 추출을 선택할 수 있습니다. ‘모두 추출’과 우클릭은 강제 추출하지 않습니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "個別の取り出しと「取り出してスリープ」で、使用中のため取り出せない場合に強制的に取り出せます。「すべて取り出す」と右クリックでは強制的に取り出しません。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "单独推出或选择“推出并睡眠”时，如果驱动器正被使用而无法推出，可选择强制推出。“全部推出”和右键点按不会强制推出。" } }
+      }
+    },
+    "Keep the busy drive connected. Resolve the failed eject in the DiskOUT menu, then choose Eject and Sleep again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Keep the busy drive connected. Resolve the failed eject in the DiskOUT menu, then choose Eject and Sleep again." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "사용 중인 디스크는 연결해 두세요. DiskOUT 메뉴에서 추출 문제를 해결한 뒤 ‘추출하고 잠자기’를 다시 선택하세요." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "使用中のディスクは接続したままにしてください。DiskOUT メニューで取り出しの問題を解決してから、もう一度「取り出してスリープ」を選択してください。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请保持使用中的磁盘连接。在 DiskOUT 菜单中解决推出问题，然后重新选择“推出并睡眠”。" } }
+      }
+    },
+    "Keep %@ connected until you confirm the eject.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Keep %@ connected until you confirm the eject." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "%@ 추출이 끝났는지 확인한 후 케이블을 분리하세요." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@ の取り出しが完了したことを確認してからケーブルを外してください。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请在确认 %@ 已推出后再拔下连接线。" } }
+      }
+    },
+    "Offer force eject after a failed manual eject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Offer force eject after a failed manual eject" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "수동 추출에 실패하면 강제 추출 선택지 표시" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "手動で取り出せないときに強制取り出しを表示" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "手动推出失败时显示强制推出选项" } }
+      }
+    },
+    "Only idle drives are ejected. Screen lock alone does not trigger an eject.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Only idle drives are ejected. Screen lock alone does not trigger an eject." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "사용하지 않는 드라이브만 추출합니다. 화면만 잠그면 추출하지 않습니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "使用していないドライブのみ取り出します。画面をロックしただけでは取り出しません。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "只推出空闲的驱动器。仅锁定屏幕不会触发推出。" } }
+      }
+    },
+    "Resolve failed eject for %@…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Resolve failed eject for %@…" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "%@ 추출 문제 해결…" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@ の取り出しの問題を解決…" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "解决 %@ 的推出问题…" } }
+      }
+    },
+    "Save your work before quitting %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Save your work before quitting %@." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "%@ 앱을 종료하기 전에 작업을 저장하세요." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@ を終了する前に作業を保存してください。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请在退出 %@ 前保存工作。" } }
+      }
+    },
+    "Try Normal Eject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Try Normal Eject" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "정상 추출 시도" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "通常の取り出しを試す" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "尝试正常推出" } }
+      }
+    },
+    "Try a normal eject first. If the disk is busy or does not respond in 2 seconds, try force once. This can interrupt a copy and damage files.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Try a normal eject first. If the disk is busy or does not respond in 2 seconds, try force once. This can interrupt a copy and damage files." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "먼저 정상 추출을 시도합니다. 디스크가 사용 중이거나 2초 안에 응답하지 않으면 강제 추출을 한 번 시도합니다. 복사가 중단되거나 파일이 손상될 수 있습니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "まず通常の取り出しを試みます。使用中または2秒以内に応答がない場合、強制取り出しを1回試みます。コピーが中断したりファイルが破損したりするおそれがあります。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "先尝试正常推出。如果磁盘正被使用或 2 秒内未响应，则尝试强制推出一次。复制可能中断，文件可能受损。" } }
+      }
+    },
+    "Try to eject eligible drives on lid close. Keep them mounted while using an external display.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Try to eject eligible drives on lid close. Keep them mounted while using an external display." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "덮개를 닫으면 자동 추출 대상 드라이브를 추출합니다. 외장 화면으로 작업하는 동안에는 연결을 유지합니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "蓋を閉じると対象のドライブを取り出します。外部ディスプレイの使用中は接続を維持します。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "合盖时尝试推出符合条件的驱动器。使用外接显示器时保持连接。" } }
+      }
+    },
+    "Normal eject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Normal eject" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "정상 완료" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "通常完了" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正常完成" } }
+      }
+    },
+    "Force attempted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Force attempted" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "강제 시도" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "強制を試行" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "尝试强制" } }
+      }
+    },
+    "Not confirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Not confirmed" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "실패·미확인" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "失敗・未確認" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "失败或未确认" } }
+      }
+    },
+    "Still mounted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Still mounted" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "디스크 남음" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "接続あり" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "仍有连接" } }
+      }
+    },
+    "Notifications are silent. You can turn on lid-close sounds in Disks.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Notifications are silent. You can turn on lid-close sounds in Disks." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "알림은 소리 없이 표시합니다. 덮개를 닫을 때의 결과음은 ‘디스크’ 탭에서 켤 수 있습니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "通知音は鳴りません。蓋を閉じたときの結果音は「ディスク」で有効にできます。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "通知为静音。你可以在“磁盘”中开启合盖时的推出提示音。" } }
+      }
+    },
+    "Play eject sounds on lid close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Play eject sounds on lid close" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "덮개를 닫을 때 추출 결과음 재생" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "蓋を閉じたときに取り出し結果を音で知らせる" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "合盖时播放推出结果提示音" } }
+      }
+    },
+    "Preview the sound for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Preview the sound for %@" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "‘%@’ 소리 미리 듣기" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "「%@」の音を試聴" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "试听“%@”的提示音" } }
+      }
+    },
     "Some drives stayed mounted": {
       "extractionState": "manual",
       "localizations": {
@@ -1116,93 +1368,7 @@
         }
       }
     },
-    "Eject Anyway": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eject Anyway"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "그래도 추출"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "それでも取り出す"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仍然推出"
-          }
-        }
-      }
-    },
-    "Ejecting now will interrupt the copy and may corrupt files. Eject anyway?": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ejecting now will interrupt the copy and may corrupt files. Eject anyway?"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "지금 추출하면 복사가 중단되고 파일이 손상될 수 있습니다. 그래도 추출할까요?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今取り出すとコピーが中断され、ファイルが破損する可能性があります。取り出しますか?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "现在推出会中断复制并可能损坏文件。仍要推出吗？"
-          }
-        }
-      }
-    },
-    "%@ is using this disk. Quit it and try ejecting again?": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ is using this disk. Quit it and try ejecting again?"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@이(가) 이 디스크를 사용 중입니다. 종료하고 다시 추출할까요?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ がこのディスクを使用中です。終了して再度取り出しますか?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 正在使用此磁盘。退出并重新推出？"
-          }
-        }
-      }
-    },
+
     "Quit apps and retry": {
       "extractionState": "manual",
       "localizations": {
@@ -2303,35 +2469,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "合盖时推出"
-          }
-        }
-      }
-    },
-    "Eject all external drives the moment you close the lid.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eject all external drives the moment you close the lid."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "덮개를 닫으면 외장 드라이브를 추출합니다. 추출한 드라이브가 Mac이 깨어났을 때도 연결되어 있으면 자동으로 다시 마운트합니다."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ノートブックのふたを閉じた瞬間にすべての外部ドライブを取り出します。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在合上笔记本上盖的瞬间推出所有外置驱动器。"
           }
         }
       }
@@ -3729,35 +3866,6 @@
         }
       }
     },
-    "Allow Force Unmount": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow Force Unmount"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "추출 실패 시 강제 분리 허용 (주의)"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "強制アンマウントを許可"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "允许强制卸载"
-          }
-        }
-      }
-    },
     "Launch at login (needs approval)": {
       "extractionState": "manual",
       "localizations": {
@@ -3986,35 +4094,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开通知设置…"
-          }
-        }
-      }
-    },
-    "Notifications are silent by design — no sound. Look for the menu bar icon for results.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notifications are silent by design — no sound. Look for the menu bar icon for results."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "알림은 소리 없이 표시합니다. 디스크 작업 결과는 메뉴바에서도 확인할 수 있습니다."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通知は仕様上サイレントです — 音はありません。結果はメニューバーアイコンで確認してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通知有意设计为静音 — 无声音。请通过菜单栏图标查看结果。"
           }
         }
       }
@@ -4684,15 +4763,6 @@
         }
       }
     },
-    "When a drive is busy or does not respond within 2 seconds, allow one force attempt for individual eject, Eject and Sleep, and lid close. Eject All and menu bar right-click never force eject.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "When a drive is busy or does not respond within 2 seconds, allow one force attempt for individual eject, Eject and Sleep, and lid close. Eject All and menu bar right-click never force eject." } },
-        "ko": { "stringUnit": { "state": "translated", "value": "개별 추출, 추출하고 잠자기, 덮개 닫기 시 드라이브가 사용 중이거나 2초 안에 응답하지 않으면 강제 추출을 한 번 시도합니다. 모두 추출과 메뉴바 우클릭에서는 강제 추출하지 않습니다." } },
-        "ja": { "stringUnit": { "state": "translated", "value": "個別取り出し、取り出してスリープ、蓋を閉じる場合に、使用中または2秒以内に応答がないときは強制取り出しを1回試みます。すべて取り出す操作とメニューバーの右クリックでは強制しません。" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "单独推出、推出并睡眠或合盖时，如果驱动器正忙或 2 秒内未响应，则尝试强制推出一次。全部推出或右键点按菜单栏图标时不会强制推出。" } }
-      }
-    },
     "Version %@ (build %@)": {
       "extractionState": "manual",
       "localizations": {
@@ -5162,15 +5232,6 @@
         "ko": { "stringUnit": { "state": "translated", "value": "정상 추출이 끝나기 전에 디스크 연결이 끊겼습니다. 다시 연결한 다음 ‘추출하고 잠자기’를 다시 선택하세요." } },
         "ja": { "stringUnit": { "state": "translated", "value": "安全な取り出しが完了する前にディスクが切断されました。再接続してから、「取り出してスリープ」をもう一度選んでください。" } },
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "磁盘在安全推出完成前断开了连接。请重新连接，然后再次选择“推出并睡眠”。" } }
-      }
-    },
-    "A disk is busy. Keep it connected, close the app using it, and try again, or enable Allow Force Unmount in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "A disk is busy. Keep it connected, close the app using it, and try again, or enable Allow Force Unmount in Settings." } },
-        "ko": { "stringUnit": { "state": "translated", "value": "디스크가 사용 중입니다. 연결한 상태로 두고 사용 중인 앱을 닫은 뒤 다시 시도하거나, 환경설정에서 ‘강제 마운트 해제 허용’을 켜세요." } },
-        "ja": { "stringUnit": { "state": "translated", "value": "ディスクは使用中です。接続したまま使用中のアプリを閉じて再試行するか、設定で「強制アンマウントを許可」を有効にしてください。" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "磁盘正在使用中。请保持连接，关闭正在使用它的应用后重试，或在设置中启用“允许强制卸载”。" } }
       }
     },
     "A disk is still busy, and Eject and Sleep could not complete the allowed Force step. Keep it connected, close the app using it, then choose Eject and Sleep again.": {

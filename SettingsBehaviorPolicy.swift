@@ -97,9 +97,20 @@ enum SleepEjectSettingsMigration {
     static let lidKey = "ejectOnClamshell"
     static let legacyLidKey = "ejectOnLidClose"
 
+    // Keep the original key for manual recovery. Copy it once before either switch can change.
+    static let manualForceKey = "settings.eject.forceFallback.enabled"
+    static let lidForceKey = "settings.eject.lidForceFallback.enabled"
+
+    static func allowsLidForce(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: lidForceKey) as? Bool ?? true
+    }
+
     /// Resolves both modern settings in one pass so the result never depends on which getter runs
-    /// first. Fresh installs remain unstored and continue to use each setting's default value.
+    /// first. Persist the original force default independently, including on a fresh install.
     static func migrate(in defaults: UserDefaults) {
+        if defaults.object(forKey: lidForceKey) == nil {
+            defaults.set(defaults.object(forKey: manualForceKey) as? Bool ?? true, forKey: lidForceKey)
+        }
         let storedSleep = defaults.object(forKey: sleepKey) as? Bool
         let storedLid = defaults.object(forKey: lidKey) as? Bool
         let legacyLid = defaults.object(forKey: legacyLidKey) as? Bool
@@ -115,6 +126,16 @@ enum SleepEjectSettingsMigration {
             defaults.removeObject(forKey: legacyLidKey)
         }
     }
+}
+
+/// Starting the screen saver is independent of display sleep and screen locking.
+enum ScreenSaverEject {
+    static let key = "ejectOnScreenSaver"
+    static var enabled: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+    static var allowsEject: Bool { enabled && !AutoEjectPause.isPaused }
 }
 
 /// Evaluate at the event, even if the Mac slept through the deadline or the app relaunched.

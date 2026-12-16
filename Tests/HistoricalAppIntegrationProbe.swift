@@ -101,12 +101,15 @@ private enum HistoryDiskFixture {
         return ([], "No blockers", false)
     }
     static var submitted: [SleepUnmountGroupKey] = []
+    static var plannedRequests: [SleepUnmountRequest] = []
     static var failedDisks: Set<String>?
     static var inventory: SleepAutomaticInventorySnapshot?
     static var testingSleep = false
     static var finalMount = ""
     static var sleepExecutable: String { finalMount == "commandFailed" ? "/usr/bin/false" : "/usr/bin/true" }
     static var sleepLaunches = 0
+    static var archives: [String] = []
+    static var unchecked: Set<String> = []
     static var alerts: [String] = []
     static var icons: [String] = []
     static var libraryQuits = 0
@@ -130,6 +133,7 @@ extension AppDelegate {
             verifyHistory(requests.allSatisfy { !$0.allowsForceFallback && $0.enforceProtectionClosure == (scope == .quick) },
                           "safe batch must never force, including retry")
         }
+        HistoryDiskFixture.plannedRequests = requests
         HistoryDiskFixture.submitted.append(contentsOf: requests.map(\.key))
         if let failed = HistoryDiskFixture.failedDisks {
             let labels = SleepUnmountBatchPresentationPolicy.labelsByRequest(requests)
@@ -351,6 +355,244 @@ extension AppDelegate {
         verifyBackupProtection()
         verifySleepTransitions()
         verifyDriveTools()
+        verifySeparateEjectChoices()
+    }
+
+    private func verifySeparateEjectChoices() {
+        let app = AppDelegate()
+        app.statusItem = statusItem
+        let f = HistoryDiskFixture.self
+        f.testingSleep = true
+        f.changeAt = 0
+        f.imageAttached = false
+        f.attachDuringQuery = false
+        f.busyVolume = ""
+        f.ioActive = []
+        f.submitted = []
+        f.failedDisks = nil
+        f.libraryQuits = 0
+        f.identity = .init(session: app.diskIdentitySession, wholeDiskBSD: "disk99991",
+                           generation: 700, mediaRegistryEntryID: 71)
+        func drive(_ n: UInt64) -> SleepAutomaticVolumeSnapshot {
+            .init(drive: ExternalDrive(name: "QA\(n)", url: URL(fileURLWithPath: "/Volumes/qa\(n)"),
+                    kind: .disk, volumeUUID: "test-\(n)", isTimeMachine: false),
+                  identity: .init(wholeDiskBSD: "disk9999\(n)", generation: 700,
+                                  mediaRegistryEntryID: 70 + n, mountedVolumeBSDs: ["disk9999\(n)s1"]),
+                  isEjectTarget: true)
+        }
+        f.inventory = .init(volumes: [drive(1), drive(2)], revision: 1)
+        let path = drive(1).drive.url.path
+        let retry = ManualEjectRetryTarget(path: path, name: "QA1", identity: f.identity,
+                                            mountedVolumeBSDs: ["disk99991s1"])
+        defer {
+            f.testingSleep = false
+            f.failedDisks = nil
+            ScreenSaverEject.enabled = false
+            AutoEjectPause.set(nil)
+        }
+        ExcludedVolumes.uuids = []
+        AutoEjectPause.set(nil)
+        ForcedSleepEject.enabled = true
+        func forcedSleep(_ active: Set<String>, unknown: Set<String> = [], exclude: Set<String> = [],
+                         submitted: Int, expected: [String], revision: UInt64 = 7) {
+            let forced = AppDelegate()
+            forced.statusItem = statusItem
+            f.inventory = .init(volumes: [drive(1), drive(2)], revision: revision)
+            f.ioActive = active
+            f.unchecked = unknown
+            ExcludedVolumes.uuids = exclude
+            f.submitted = []
+            f.archives = []
+            f.alerts = []
+            let allowed = forced.performForcedSleepEject(operation: "archive", totalStarted: Date(),
+                forceClaims: SleepEpisodeForceClaimLedger(), deadline: Date().addingTimeInterval(3))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            verifyHistory(allowed && f.submitted.count == submitted, "forced sleep must acknowledge without forcing")
+            verifyHistory(f.alerts.count == (expected.isEmpty ? 0 : 1) && f.archives.count == f.alerts.count,
+                          "one archive per sleep with remaining drives")
+            if let body = f.archives.first {
+                verifyHistory(body.components(separatedBy: "\n").sorted() == expected.sorted(),
+                              "unexpected causes or names: \(body) vs \(expected)")
+            }
+        }
+        forcedSleep(["qa1"], submitted: 1, expected: ["QA1 — \(ManualDiskOutcome.inUse.title)"])
+        forcedSleep(["qa2"], unknown: ["qa1"], submitted: 0, expected: [
+            "QA1 — \(ManualDiskOutcome.unchecked.title)", "QA2 — \(ManualDiskOutcome.inUse.title)"])
+        forcedSleep([], exclude: ["test-1"], submitted: 1, expected: ["QA1 — \(ManualDiskOutcome.excluded.title)"])
+        let missing = String(localized: "Eject not confirmed")
+        forcedSleep([], submitted: 0, expected: ["QA1 — \(missing)", "QA2 — \(missing)"], revision: 8)
+        forcedSleep([], submitted: 2, expected: [])
+        ForcedSleepEject.enabled = false
+        f.inventory = .init(volumes: [drive(1), drive(2)], revision: 1)
+        f.submitted = []
+        print("Forced sleep archives: PASS (busy, unknown, excluded, changed, clear)")
+        for lid in [true, false] {
+            for manual in [true, false] {
+                SettingsStore.lidForceEnabled = lid
+                SettingsStore.manualForceEnabled = manual
+                _ = app.manualWholeDiskUnmount(volumePath: path, expectedIdentity: f.identity,
+                                                manualResults: ManualDiskResultLedger())
+                verifyHistory(f.plannedRequests.count == 1 && !f.plannedRequests[0].allowsForceFallback,
+                              "manual eject never authorizes automatic force")
+                _ = app.ejectAllForSleep(operationID: "test", applyExcludeFilter: false, trigger: .ejectAndSleep,
+                        forceClaims: SleepEpisodeForceClaimLedger(), manualResults: ManualDiskResultLedger())
+                verifyHistory(f.plannedRequests.count == 2 && f.plannedRequests.allSatisfy { !$0.allowsForceFallback },
+                              "Eject and Sleep must start normally even if the manual option is enabled")
+                _ = app.ejectAllForSleep(operationID: "test", trigger: .lidClose, forceClaims: SleepEpisodeForceClaimLedger())
+                verifyHistory(f.plannedRequests.count == 2 && f.plannedRequests.allSatisfy { $0.allowsForceFallback == lid },
+                              "lid force follows the lid switch only")
+                f.plannedRequests = []
+                let stale = ManualEjectRetryTarget(path: path, name: retry.name, identity: retry.identity,
+                                                    mountedVolumeBSDs: ["different-sibling"])
+                _ = app.manualWholeDiskUnmount(volumePath: path, expectedIdentity: f.identity,
+                                                manualResults: ManualDiskResultLedger(),
+                                                manualRecovery: .init(target: stale, forceIfBusy: false))
+                verifyHistory(f.plannedRequests.isEmpty, "reject changed siblings after waiting for apps to quit")
+                _ = app.manualWholeDiskUnmount(volumePath: path, expectedIdentity: f.identity,
+                                                manualResults: ManualDiskResultLedger(),
+                                                manualRecovery: .init(target: retry, forceIfBusy: false))
+                verifyHistory(f.plannedRequests.count == 1 && !f.plannedRequests[0].allowsForceFallback,
+                              "quit apps and retry remains normal only")
+                f.plannedRequests = []
+                _ = app.manualWholeDiskUnmount(volumePath: path, expectedIdentity: f.identity,
+                                                manualResults: ManualDiskResultLedger(),
+                                                manualRecovery: .init(target: retry, forceIfBusy: true))
+                verifyHistory(manual ? f.plannedRequests.count == 1 && f.plannedRequests[0].allowsForceFallback :
+                              f.plannedRequests.isEmpty, "one authorized retry cannot affect the second disk")
+            }
+        }
+        let second = ManualEjectRetryTarget(path: drive(2).drive.url.path, name: "QA2",
+            identity: .init(session: app.diskIdentitySession, wholeDiskBSD: "disk99992",
+                            generation: 700, mediaRegistryEntryID: 72), mountedVolumeBSDs: ["disk99992s1"])
+        func retrySleep(_ targets: [ManualEjectRetryTarget], enabled: Bool, force: Bool, count: Int) {
+            SettingsStore.manualForceEnabled = enabled
+            f.plannedRequests = []
+            let result = app.ejectAllForSleep(operationID: "retry", applyExcludeFilter: false,
+                trigger: .ejectAndSleep, forceClaims: SleepEpisodeForceClaimLedger(),
+                manualAttemptStartedAtNanoseconds: DispatchTime.now().uptimeNanoseconds,
+                sleepRetry: SleepRetry(targets: targets, forceIfBusy: force),
+                manualResults: ManualDiskResultLedger(requestsSleep: true))
+            verifyHistory(f.plannedRequests.count == count && f.plannedRequests.allSatisfy { $0.allowsForceFallback == force },
+                          "wrong retry targets enabled=\(enabled) force=\(force) expected=\(count) got=\(f.plannedRequests) errors=\(result.failure)")
+            verifyHistory((result.manualAttemptID != nil) == (count > 0), "never arm sleep on a stale retry")
+            if let id = result.manualAttemptID {
+                guard case .requestSleep = app.evaluateManualEjectAndSleepAttempt(id) else {
+                    verifyHistory(false, "fully confirmed retries should reach the sleep gate")
+                    return
+                }
+                _ = app.manualEjectAndSleepPolicy.finishSleepRequest(succeeded: true, attemptID: id)
+            }
+        }
+        retrySleep([retry], enabled: true, force: true, count: 0)
+        retrySleep([retry, second], enabled: false, force: true, count: 0)
+        retrySleep([retry, second], enabled: true, force: false, count: 2)
+        retrySleep([retry, second], enabled: true, force: true, count: 2)
+        print("Sleep recovery scope: PASS (new drive, force disabled, normal retry, two explicit busy targets)")
+        LibraryAppManagement.enabled = true
+        LidCloseEject.enabled = true
+        DisplaySleepEject.enabled = true
+        ExcludedVolumes.uuids = ["test-1", "test-2"]
+        f.submitted = []
+        _ = app.performSystemSleepEject(operation: "protected", totalStarted: Date(), reason: "clamshell",
+            trigger: .lidClose, forceClaims: SleepEpisodeForceClaimLedger(), deadline: Date().addingTimeInterval(3))
+        let protectedScreen = app.sleepEpisodeCoordinator.displayDidSleep()
+        _ = app.performDisplaySleepEject(operation: "protected", displayGeneration: protectedScreen, totalStarted: Date(),
+            forceClaims: SleepEpisodeForceClaimLedger(), deadline: Date().addingTimeInterval(3))
+        app.sleepEpisodeCoordinator.displayDidWake()
+        verifyHistory(f.submitted.isEmpty && f.libraryQuits == 0, "skip library quit if all drives are protected")
+        ExcludedVolumes.uuids = []
+        let prefix = "com.yongza.diskout.qa." + UUID().uuidString
+        let start = Notification(name: .init(prefix + ".start"))
+        let stop = Notification(name: .init(prefix + ".stop"))
+        ScreenSaverEject.enabled = false
+        app.screenSaverStarted(start)
+        verifyHistory(app.currentSleepEjectTask() == nil, "display setting must not enable saver")
+        DisplaySleepEject.enabled = false
+        ScreenSaverEject.enabled = true
+        AutoEjectPause.set(.halfHour)
+        app.screenSaverStarted(start)
+        verifyHistory(app.currentSleepEjectTask() == nil, "pause also disables screen saver")
+        AutoEjectPause.set(nil)
+        f.ioActive = ["qa1"]
+        app.screenSaverStarted(start)
+        app.screenSaverStarted(start)
+        let done = DispatchSemaphore(value: 0)
+        app.sleepEjectQueue.async { done.signal() }
+        verifyHistory(done.wait(timeout: .now() + 5) == .success, "saver worker finished")
+        verifyHistory(f.submitted == [.physicalDisk(bsd: "disk99992", generation: 700, mediaRegistryEntryID: 72)]
+                      && f.plannedRequests.first?.allowsForceFallback == false && f.libraryQuits == 0,
+                      "saver start must be idempotent, skip busy, never force or quit")
+        let current = app.sleepEpisodeCoordinator.screenSaverGeneration!
+        var sent = 0
+        _ = app.authorizeScreenSaverSubmission(current, forced: true) { sent += 1 }
+        _ = app.authorizeScreenSaverSubmission(current, forced: false) { sent += 1 }
+        app.screensDidSleep()
+        app.screenSaverStopped(stop)
+        _ = app.authorizeScreenSaverSubmission(current, forced: false) { sent += 1 }
+        verifyHistory(sent == 1 && !app.sleepEpisodeCoordinator.hasRemountWork,
+                      "reject force, late submission and early remount when the panel is dark")
+        verifyHistory(!SettingsStore.lidSoundsEnabled, "default is silent")
+        verifyHistory(Self.accessibilityValue(forResultSymbol: "checkmark.circle.fill") ==
+                      String(localized: "Disk operation completed"), "one success is not an all-clear")
+        // Use private notification names. Never simulate a real screen saver for other apps.
+        let observer = AppDelegate()
+        observer.statusItem = statusItem
+        let center = DistributedNotificationCenter.default()
+        observer.setupScreenSaverObservers(start: start.name, stop: stop.name)
+        defer { center.removeObserver(observer) }
+        f.inventory = .init(volumes: [], revision: 2)
+        func waitForSignal(_ condition: () -> Bool) {
+            let limit = Date().addingTimeInterval(3)
+            while !condition() && Date() < limit {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            verifyHistory(condition(), "distributed notification did not reach the app")
+        }
+        func drain(_ instance: AppDelegate) {
+            let returned = DispatchSemaphore(value: 0)
+            instance.sleepEjectQueue.async { returned.signal() }
+            verifyHistory(returned.wait(timeout: .now() + 5) == .success, "queued sleep work timed out")
+        }
+        center.postNotificationName(start.name, object: nil, userInfo: ["force": "true"], deliverImmediately: true)
+        waitForSignal { observer.sleepEpisodeCoordinator.screenSaverGeneration != nil }
+        drain(observer)
+        center.postNotificationName(stop.name, object: nil, userInfo: nil, deliverImmediately: true)
+        waitForSignal { observer.sleepEpisodeCoordinator.screenSaverGeneration == nil }
+
+        // Hold the old saver before it can submit, then deliver the next event and release it.
+        // The worker must read a new snapshot only for an event that is still current.
+        f.inventory = .init(volumes: [drive(2)], revision: 3)
+        LibraryAppManagement.enabled = false
+        DisplaySleepEject.enabled = true
+        for transition in ["display", "wake", "restart", "disable"] {
+            let racing = AppDelegate()
+            racing.statusItem = statusItem
+            f.submitted = []
+            racing.sleepEjectQueue.suspend()
+            racing.screenSaverStarted(start)
+            if transition == "restart" {
+                racing.screenSaverStopped(stop)
+                racing.screenSaverStarted(start)
+            } else {
+                racing.screensDidSleep()
+                racing.screensDidSleep()
+                racing.screenSaverStopped(stop)
+                if transition == "wake" { racing.screensDidWake() }
+                if transition == "disable" { DisplaySleepEject.enabled = false }
+            }
+            racing.sleepEjectQueue.resume()
+            drain(racing)
+            // notify(queue: .main) is queued before the serial worker returned.
+            var drained = false
+            DispatchQueue.main.async { drained = true }
+            waitForSignal { drained }
+            drain(racing)
+            let expected = (transition == "display" || transition == "restart") ? 1 : 0
+            verifyHistory(f.submitted.count == expected && f.plannedRequests.allSatisfy { !$0.allowsForceFallback },
+                          "missed/duplicate or stale eject for \(transition) \(f.submitted.count)")
+            DisplaySleepEject.enabled = true
+        }
+        print("Eject choices: PASS (4 switch combinations, distributed events, 4 saver races, pause, protected apps, accessibility)")
     }
 
     private func verifyDriveTools() {

@@ -91,6 +91,45 @@ private enum ManualDiskOperationPolicyTests {
         expect(retry.failedEjectTargets == [target], "only failed requests with known identity can retry")
         retry.record(key: target.path, name: target.name, outcome: .ejected)
         expect(retry.failedEjectTargets.isEmpty, "a late success revokes the retry")
+        expect(retry.recoveryTargets.isEmpty, "late success revokes destructive choices too")
+        let single = ManualDiskResultLedger()
+        single.record(key: target.path, name: target.name, outcome: .failed)
+        expect(single.recoveryTargets.isEmpty, "failure without a confirmed busy refusal cannot grant recovery")
+        single.rememberEjectTarget(target)
+        expect(single.recoveryTargets == [target], "only the refused target is recoverable")
+        let sleep = ManualDiskResultLedger(requestsSleep: true)
+        sleep.rememberBusyRefusal(target, paths: [target.path, "/Volumes/Sibling"])
+        sleep.record(key: target.path, name: target.name, outcome: .failed)
+        expect(sleep.sleepRecoveryTargets.isEmpty, "wait for the complete physical result")
+        sleep.record(key: "/Volumes/Sibling", name: "Sibling", outcome: .failed)
+        sleep.record(key: "Other", name: "Other", outcome: .pending)
+        expect(sleep.sleepRecoveryTargets.isEmpty, "do not sleep while another request is pending")
+        sleep.record(key: "Other", name: "Other", outcome: .ejected)
+        expect(sleep.sleepRecoveryTargets == [target], "offer only the refused disk, not the ejected disk")
+        sleep.record(key: "Failure", name: "Failure", outcome: .failed)
+        expect(sleep.sleepRecoveryTargets.isEmpty, "an unrelated error prevents sleep continuation")
+        let second = ManualEjectRetryTarget(path: "Failure", name: "Failure",
+            identity: .init(session: original.session, wholeDiskBSD: "disk5", generation: 2, mediaRegistryEntryID: 5),
+            mountedVolumeBSDs: ["disk5s1"])
+        sleep.rememberBusyRefusal(second, paths: [second.path])
+        expect(sleep.sleepRecoveryTargets == [target, second], "both busy disks require explicit confirmation")
+        sleep.record(key: target.path, name: target.name, outcome: .ejected)
+        expect(sleep.sleepRecoveryTargets.isEmpty, "a changed result revokes the combined retry")
+        single.rememberBusyRefusal(target, paths: [target.path])
+        expect(single.sleepRecoveryTargets.isEmpty, "individual recovery cannot request sleep")
+        for scope in [ManualBatchScope.quick, .all] {
+            let batch = ManualDiskResultLedger(batchScope: scope)
+            batch.rememberEjectTarget(target)
+            batch.record(key: target.path, name: target.name, outcome: .failed)
+            expect(batch.recoveryTargets.isEmpty, "batch retry cannot offer force or quit")
+        }
+        for hasApps in [false, true] {
+            for allow in [false, true] {
+                let options = ManualEjectRecoveryAction.choices(hasQuittableApps: hasApps, allowsForce: allow)
+                expect(options.first == .cancel && options.contains(.quitAndRetry) == hasApps
+                       && options.contains(.force) == allow, "only safe choices, cancel by default")
+            }
+        }
         print("ManualDiskOperationPolicyTests: PASS")
     }
 

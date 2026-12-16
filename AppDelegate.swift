@@ -354,6 +354,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private let diskIdentitySession = UUID()
     private var lastManualCommandID: UUID?
     private var lastEjectAllResults: ManualDiskResultLedger?
+    private var recoveryResults: ManualDiskResultLedger?
+    private var offeredRecoveryID: UUID?
+    private var inspectingRecoveryID: UUID?
     private var inspectionWindow: NSWindow?
     private var inspectionTarget: DriveMenuItemPayload?
     private weak var inspectionText: NSTextView?
@@ -381,6 +384,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// 반드시 `autoEjectStateLock` 으로 감싼다. 직접 storage 는 _ prefix, public 접근은 computed
     /// property 로 lock 자동 적용.
     private let autoEjectStateLock = NSLock()
+    private var lidRecoveryBootSession: UUID?
+    private let lidRecoveryWrites = DispatchQueue(label: "com.yongza.ejectdrives.lid-recovery")
     /// Serializes physical lid transitions with background retry/refresh reservations.
     private let lidTransitionGate = NSLock()
     /// automatic remount의 token 확인→DADiskMount 제출과 새 lid/sleep/eject invalidation을
@@ -470,6 +475,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var lidEpisodeOutcome: SleepEjectOutcomeBox?
     private var lidEpisodeTrigger: SleepEjectTrigger?
     private var lidEpisodeForceClaims: SleepEpisodeForceClaimLedger?
+    // Accessed on the main thread. A second power notification is not a new lid close.
+    private var lastLidCue: (generation: UInt64, cue: LidEjectCue, targets: Set<SleepRemountTarget>)?
     /// 현재 close generation에 실제 fresh inventory worker가 끝났다는 positive proof.
     /// Power ACK는 이 값이 current closed generation과 같아질 때까지 refresh를 연쇄한다.
     private var lidEpisodeInventoryCompletedGeneration: UInt64?
@@ -590,6 +597,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             }
         }
         DAInventory.shared.start()
+        startClosedLidRecovery()
         // 외장 쓰기 활동 표시 — 모니터 폴링은 updateMountedDriveCount 가 외장 유무로 start/stop.
         DiskIOMonitor.shared.onCharacterActivity = { [weak self] sample in
             guard let self else { return }
@@ -653,6 +661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     func applicationWillTerminate(_ notification: Notification) {
         isTerminating = true
+        lidRecoveryWrites.sync {}
         globalHotkeys.invalidate()
         dismissCharacterAnnouncement()
         characterTrialExpiryWorkItem?.cancel(); characterTrialExpiryWorkItem = nil
@@ -1374,6 +1383,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             item.toolTip = manualOperationDetail
             menu.addItem(item)
             manualOperationMenuItem = item
+            if let results = recoveryResults, !manualDiskCommands.isBusy {
+                for item in recoveryItems(for: results) {
+                    let resolve = NSMenuItem(title: String(localized: "Resolve failed eject for \(item.names)…"),
+                                             action: #selector(resolveFailedEjectFromMenu(_:)), keyEquivalent: "")
+                    resolve.target = self
+                    resolve.representedObject = item
+                    menu.addItem(resolve)
+                }
+            }
             if let results = lastEjectAllResults, !manualDiskCommands.isBusy {
                 let summary = results.summary
                 if !summary.kept.isEmpty {
@@ -1920,7 +1938,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// `setPersistentIcon` 을 다시 통과하므로 시각 상태와 접근성 상태가 함께 복구된다.
     private static func accessibilityValue(forResultSymbol symbol: String) -> String {
         switch symbol {
-        case "checkmark.circle.fill":       return String(localized: "All drives ejected")
+        case "checkmark.circle.fill":       return String(localized: "Disk operation completed")
         case "xmark.circle.fill":           return String(localized: "Eject failed")
         case "exclamationmark.circle.fill": return String(localized: "Some drives didn't eject")
         case "questionmark.circle.fill":    return String(localized: "No drives to eject")
@@ -2122,8 +2140,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title
-        alert.informativeText = String(localized: "Ejecting now will interrupt the copy and may corrupt files. Eject anyway?")
-        let ejectButton = alert.addButton(withTitle: String(localized: "Eject Anyway"))
+        alert.informativeText = String(localized: "Ejecting can interrupt a copy. Finish or stop it first, or try a normal eject without forcing.")
+        let ejectButton = alert.addButton(withTitle: String(localized: "Try Normal Eject"))
         let cancelButton = alert.addButton(withTitle: String(localized: "Cancel"))
         // 위험 동작이 기본(Return) 버튼이 되지 않게 — Cancel 을 기본/강조로.
         ejectButton.keyEquivalent = ""
@@ -2293,7 +2311,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         setPersistentIcon(symbol: symbol)
     }
 
-    private func beginManualDiskCommand(title: String, batchScope: ManualBatchScope? = nil) -> ManualDiskCommandContext? {
+    private func beginManualDiskCommand(title: String, batchScope: ManualBatchScope? = nil,
+                                        requestsSleep: Bool = false) -> ManualDiskCommandContext? {
         precondition(Thread.isMainThread)
         automaticRemountCommandGate.lock()
         manualEjectAndSleepLock.lock()
@@ -2317,7 +2336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         lastManualCommandID = token
         lastEjectAllResults = nil
         setManualOperationStatus(title)
-        let results = ManualDiskResultLedger(batchScope: batchScope) { [weak self] ledger in
+        let results = ManualDiskResultLedger(batchScope: batchScope, requestsSleep: requestsSleep) { [weak self] ledger in
             DispatchQueue.main.async {
                 guard let self, self.lastManualCommandID == token else { return }
                 let summary = ledger.summary
@@ -2329,8 +2348,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     if checkingSleep { return }
                 }
                 self.presentManualDiskResult(summary)
+                self.offerManualRecoveryIfReady(for: token, results: ledger)
             }
         }
+        recoveryResults = batchScope == nil ? results : nil
         return ManualDiskCommandContext(token: token, results: results)
     }
 
@@ -2342,15 +2363,162 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 if self.lastManualCommandID == context.token, context.results.snapshot.isEmpty {
                     self.setManualOperationStatus(nil)
                 }
+                self.offerManualRecoveryIfReady(for: context.token, results: context.results)
                 self.requestAutomaticRemount(trigger: "manualCommandFinished")
                 self.scheduleLidReconnectDrainIfNeeded()
             }
         }
     }
 
-    /// The reservation starts before any modal confirmation and survives late DA callbacks.
+    private struct ManualRecoveryItem {
+        let results: ManualDiskResultLedger
+        let targets: [ManualEjectRetryTarget]
+        let resumesSleep: Bool
+        var names: String { targets.map(\.name).joined(separator: ", ") }
+    }
+
+    private struct SleepRetry {
+        let targets: [ManualEjectRetryTarget]
+        let forceIfBusy: Bool
+    }
+
+    private func recoveryItems(for results: ManualDiskResultLedger) -> [ManualRecoveryItem] {
+        let busy = results.sleepRecoveryTargets
+        if !busy.isEmpty {
+            return [ManualRecoveryItem(results: results, targets: busy, resumesSleep: true)]
+        }
+        return results.recoveryTargets.map {
+            ManualRecoveryItem(results: results, targets: [$0], resumesSleep: false)
+        }
+    }
+
+    @objc private func resolveFailedEjectFromMenu(_ sender: NSMenuItem) {
+        guard let item = sender.representedObject as? ManualRecoveryItem else { return }
+        resolveFailedEject(item)
+    }
+
+    private func offerManualRecoveryIfReady(for token: UUID, results: ManualDiskResultLedger) {
+        guard lastManualCommandID == token, offeredRecoveryID != token,
+              results === recoveryResults, !manualDiskCommands.isBusy else { return }
+        let items = recoveryItems(for: results)
+        guard items.count == 1, let item = items.first else { return }
+        offeredRecoveryID = token
+        resolveFailedEject(item)
+    }
+
+    private func canRecover(_ item: ManualRecoveryItem) -> Bool {
+        guard recoveryResults === item.results, !manualDiskCommands.isBusy,
+              recoveryItems(for: item.results).contains(where: {
+                  $0.resumesSleep == item.resumesSleep && $0.targets == item.targets
+              }), currentSleepEjectTask() == nil else { return false }
+        autoEjectStateLock.lock()
+        defer { autoEjectStateLock.unlock() }
+        return !sleepEpisodeCoordinator.isLidClosed && !sleepEpisodeCoordinator.systemSleepAwaitingWake
+            && !sleepEpisodeCoordinator.hasRemountWork && sleepEpisodeCoordinator.screenSaverGeneration == nil
+    }
+
+    private func currentRecoveryPaths(_ target: ManualEjectRetryTarget) -> [String]? {
+        guard let snapshot = ejectInventory([target.path]),
+              let selected = snapshot.volumes.first(where: { $0.drive.url.path == target.path && $0.isEjectTarget }),
+              selected.identity.wholeDiskBSD == target.identity.wholeDiskBSD,
+              selected.identity.generation == target.identity.generation,
+              selected.identity.mediaRegistryEntryID == target.identity.mediaRegistryEntryID,
+              target.matches(capturedManualIdentity(at: target.path), mountedVolumeBSDs: selected.identity.mountedVolumeBSDs)
+        else { return nil }
+        return snapshot.volumes.filter { $0.identity == selected.identity && $0.isEjectTarget }.map { $0.drive.url.path }
+    }
+
+    private func currentRecoveryPaths(_ targets: [ManualEjectRetryTarget]) -> [String]? {
+        let groups = targets.compactMap { currentRecoveryPaths($0) }
+        guard !targets.isEmpty, groups.count == targets.count else { return nil }
+        return groups.flatMap { $0 }
+    }
+
+    private func resolveFailedEject(_ item: ManualRecoveryItem) {
+        guard canRecover(item), inspectingRecoveryID == nil else { return }
+        let lookup = UUID()
+        inspectingRecoveryID = lookup
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let paths = self.currentRecoveryPaths(item.targets)
+            let apps = self.quittableApps(from: LsofInspector.blockersForRecovery(paths ?? []))
+            DispatchQueue.main.async {
+                guard self.inspectingRecoveryID == lookup else { return }
+                defer { self.inspectingRecoveryID = nil }
+                guard self.canRecover(item) else { return }
+                guard let target = item.targets.first, let paths,
+                      item.targets.allSatisfy({ $0.identity.matches(self.capturedManualIdentity(at: $0.path)) }) else {
+                    self.notify(title: String(localized: "Select the disk again"),
+                                body: String(localized: "The original disk is no longer available. Choose the disk from the menu."), kind: .info)
+                    return
+                }
+                let choices = ManualEjectRecoveryAction.choices(hasQuittableApps: !apps.isEmpty,
+                                                               allowsForce: SettingsStore.manualForceEnabled)
+                let names = item.resumesSleep ? item.names :
+                    paths.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
+                let action = self.confirmRecovery(name: names, apps: apps, choices: choices, resumesSleep: item.resumesSleep)
+                guard self.canRecover(item) else { return }
+                guard action != .cancel else {
+                    if item.resumesSleep {
+                        let canceled = String(localized: "Sleep canceled")
+                        let detail = item.results.summary.details.joined(separator: "\n")
+                        self.setManualOperationStatus(canceled, detail: detail)
+                        self.notify(title: canceled, body: detail, archived: true, kind: .failure)
+                    }
+                    return
+                }
+                let selectedApps = action == .quitAndRetry ? apps.compactMap(\.bundleIdentifier) : []
+                if item.resumesSleep {
+                    self.ejectAndSleep(caller: "recovery",
+                        retry: SleepRetry(targets: item.targets, forceIfBusy: action == .force),
+                        appsToQuit: selectedApps)
+                    return
+                }
+                self.startManualEject(url: URL(fileURLWithPath: target.path), name: target.name, expected: target.identity,
+                                      appsToQuit: selectedApps, recovery: target, forceRequested: action == .force)
+            }
+        }
+    }
+
+    private func confirmRecovery(name: String, apps: [NSRunningApplication],
+                                 choices: [ManualEjectRecoveryAction], resumesSleep: Bool = false) -> ManualEjectRecoveryAction {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Couldn't eject \(name)")
+        var lines: [String] = []
+        if !apps.isEmpty {
+            let appNames = apps.compactMap { $0.localizedName ?? $0.bundleIdentifier }.joined(separator: ", ")
+            lines.append(String(localized: "Save your work before quitting \(appNames)."))
+        } else {
+            lines.append(String(localized: "Close any open files or stop the copy, then try again."))
+        }
+        if resumesSleep {
+            lines.append(String(localized: "Your Mac will sleep only after all drives are ejected."))
+        }
+        if choices.contains(.force) {
+            lines.append(String(localized: "Force eject affects the entire disk. It can interrupt a copy, lose unsaved changes or damage files."))
+        }
+        alert.informativeText = lines.joined(separator: "\n\n")
+        for action in choices {
+            switch action {
+            case .cancel: alert.addButton(withTitle: String(localized: "Cancel")).keyEquivalent = "\r"
+            case .quitAndRetry: alert.addButton(withTitle: String(localized: "Quit apps and retry")).keyEquivalent = ""
+            case .force:
+                let button = alert.addButton(withTitle: resumesSleep
+                    ? String(localized: "Force Eject and Sleep") : String(localized: "Force Eject"))
+                button.keyEquivalent = ""
+                button.hasDestructiveAction = true
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        return choices.indices.contains(index) ? choices[index] : .cancel
+    }
+
+    /// The reservation starts before any write warning and survives late DA callbacks.
     private func startManualEject(url: URL, name: String, expected: ManualDiskIdentity?,
-                                  appsToQuit: [String] = []) {
+                                  appsToQuit: [String] = [], recovery: ManualEjectRetryTarget? = nil,
+                                  forceRequested: Bool = false) {
         precondition(Thread.isMainThread)
         dismissCharacterAnnouncementForDiskAction()
         guard let context = beginManualDiskCommand(title: String(localized: "Ejecting…")) else { return }
@@ -2370,20 +2538,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         func confirmCurrentWrite() -> Bool {
             !isWritingVolume(url) || confirmEjectWhileWriting(title: String(localized: "\"\(name)\" is being written to"))
         }
-        guard !appsToQuit.isEmpty || confirmCurrentWrite() else { finishWithoutEject(.canceled); return }
+        guard !forceRequested || (recovery != nil && appsToQuit.isEmpty && SettingsStore.manualForceEnabled)
+        else { finishWithoutEject(.canceled); return }
+        guard forceRequested || !appsToQuit.isEmpty || confirmCurrentWrite() else { finishWithoutEject(.canceled); return }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             guard expected.matches(self.capturedManualIdentity(at: url.path)) else {
                 DispatchQueue.main.async { finishWithoutEject(.absent) }
                 return
             }
+            let paths = recovery.flatMap { self.currentRecoveryPaths($0) }
+            guard recovery == nil || paths != nil else {
+                DispatchQueue.main.async { finishWithoutEject(.absent) }
+                return
+            }
             if !appsToQuit.isEmpty {
                 // An old notification can outlive both the open file and the original process.
-                let blockers = LsofInspector.inspect(volumePath: url.path).processes
+                let blockers = paths.map { LsofInspector.blockersForRecovery($0) }
+                    ?? LsofInspector.inspect(volumePath: url.path).processes
                 let apps = self.quittableApps(from: blockers).filter {
                     $0.bundleIdentifier.map(appsToQuit.contains) ?? false
                 }
-                if !apps.isEmpty, expected.matches(self.capturedManualIdentity(at: url.path)) {
+                if !apps.isEmpty, expected.matches(self.capturedManualIdentity(at: url.path)),
+                   recovery.map({ self.currentRecoveryPaths($0) != nil }) ?? true {
                     LibraryAppHandler.terminate(apps: apps, timeout: 3)
                 }
             }
@@ -2399,33 +2576,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 }
                 DispatchQueue.global(qos: .userInitiated).async {
                     let outcome = self.manualWholeDiskUnmount(volumePath: url.path,
-                        expectedIdentity: expected, manualResults: context.results)
+                        expectedIdentity: expected, manualResults: context.results,
+                        manualRecovery: recovery.map { .init(target: $0, forceIfBusy: forceRequested) })
                     if outcome != .pending {
                         context.results.record(key: url.path, name: name, outcome: outcome)
                     }
-                    var blockers: [NSRunningApplication] = []
-                    if outcome == .failed, expected.matches(self.capturedManualIdentity(at: url.path)) {
-                        let inspection = LsofInspector.inspect(volumePath: url.path)
-                        log.info("Manual eject blockers: \(inspection.diagnostic, privacy: .private)")
-                        blockers = self.quittableApps(from: inspection.processes)
-                    }
                     DiskMenuSnapshotCache.invalidate()
-                    DispatchQueue.main.async { [blockers] in
+                    DispatchQueue.main.async {
                         let latest = context.results.snapshot.first?.outcome ?? outcome
                         self.setPersistentIcon(symbol: latest.succeeded ? "checkmark.circle.fill" :
                             (latest == .pending ? "ellipsis.circle.fill" : "exclamationmark.circle.fill"))
                         if latest == .absent {
                             notifyMissingTarget()
-                        } else if latest == .failed, !blockers.isEmpty,
-                           expected.matches(self.capturedManualIdentity(at: url.path)),
-                           let data = try? JSONEncoder().encode(expected) {
-                            let apps = blockers.map { $0.localizedName ?? $0.bundleIdentifier ?? "?" }.joined(separator: ", ")
-                            self.notify(title: String(localized: "Couldn't eject \(name)"),
-                                body: String(localized: "\(apps) is using this disk. Quit it and try ejecting again?"),
-                                archived: true, kind: .failure, categoryIdentifier: EjectNotification.retryCategory,
-                                userInfo: [EjectNotification.volumePathKey: url.path,
-                                           EjectNotification.identityKey: data.base64EncodedString(),
-                                           EjectNotification.appBundleIDsKey: blockers.compactMap(\.bundleIdentifier)])
                         } else {
                             self.notify(title: latest.title, body: name,
                                 archived: latest == .failed, kind: latest.succeeded ? .success : (latest == .failed ? .failure : .info))
@@ -2515,16 +2677,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
     }
 
-    private func ejectAndSleep(caller: String) {
+    private func ejectAndSleep(caller: String, retry: SleepRetry? = nil, appsToQuit: [String] = []) {
         dismissCharacterAnnouncementForDiskAction()
         let now = Date()
         let elapsed = now.timeIntervalSince(lastEjectAt)
-        if elapsed < 1.5 {
+        if retry == nil && elapsed < 1.5 {
             log.info("EJECT_AND_SLEEP(\(caller, privacy: .public)) DEBOUNCED — last fired \(String(format: "%.2f", elapsed), privacy: .public)s ago")
             flashIcon(symbol: "circle.dashed", duration: 0.3)
             return
         }
-        guard let context = beginManualDiskCommand(title: String(localized: "Ejecting…")) else { return }
+        guard let context = beginManualDiskCommand(title: String(localized: "Ejecting…"), requestsSleep: true) else { return }
         guard reserveManualEjectAndSleepCommand() else {
             finishManualDiskCommand(context)
             log.notice("EJECT_AND_SLEEP(\(caller, privacy: .public)) rejected — prior request active or pending")
@@ -2535,9 +2697,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             flashIcon(symbol: "circle.dashed", duration: 0.3)
             return
         }
-        // This command is user-present and may force-unmount after a busy callback. Keep the
-        // existing write monitor guard and make Cancel the default before any operation starts.
-        if !writingPhysicalBSDs.isEmpty,
+        if let retry, !retry.forceIfBusy, !appsToQuit.isEmpty {
+            DispatchQueue.global(qos: .userInitiated).async {
+                if let paths = self.currentRecoveryPaths(retry.targets) {
+                    let apps = self.quittableApps(from: LsofInspector.blockersForRecovery(paths)).filter {
+                        $0.bundleIdentifier.map(appsToQuit.contains) ?? false
+                    }
+                    if !apps.isEmpty, self.currentRecoveryPaths(retry.targets) != nil,
+                       self.manualEjectAndSleepSupersedingTriggerSnapshot() == nil {
+                        LibraryAppHandler.terminate(apps: apps, timeout: 3)
+                    }
+                }
+                DispatchQueue.main.async {
+                    self.continueEjectAndSleep(caller: caller, context: context, retry: retry)
+                }
+            }
+            return
+        }
+        continueEjectAndSleep(caller: caller, context: context, retry: retry)
+    }
+
+    private func continueEjectAndSleep(caller: String, context: ManualDiskCommandContext, retry: SleepRetry?) {
+        // The destructive recovery button already warned about the ongoing copy. An ordinary
+        // attempt, including one after quitting apps, must still recheck current writes.
+        if retry?.forceIfBusy != true, !writingPhysicalBSDs.isEmpty,
            !confirmEjectWhileWriting(
                title: String(localized: "An external disk is being written to")
            ) {
@@ -2547,7 +2730,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             finishManualDiskCommand(context)
             return
         }
-        lastEjectAt = now
+        lastEjectAt = Date()
         let startedAtNanoseconds = DispatchTime.now().uptimeNanoseconds
         let operationDeadline = Date().addingTimeInterval(10)
         let manualLibraryOwner = LibraryAppRelaunchOwner(
@@ -2566,7 +2749,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             ) {
                 return
             }
-            if LibraryAppManagement.enabled {
+            if retry == nil && LibraryAppManagement.enabled && self.hasLibraryEjectTarget(automatic: false) {
                 LibraryAppHandler.quitLibraryApps()
                 if self.abortManualEjectAndSleepBeforeUnmountIfNeeded(
                     caller: caller,
@@ -2585,6 +2768,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                                                deadline: operationDeadline,
                                                manualAttemptStartedAtNanoseconds: startedAtNanoseconds,
                                                remountDestination: .nextWake,
+                                               sleepRetry: retry,
                                                manualResults: context.results)
             // Evaluate on the worker immediately after the bounded batch returns. Main-queue UI
             // latency must not extend the exact ten-second eligibility window.
@@ -2638,6 +2822,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                         attemptID: attemptID,
                         libraryOwner: manualLibraryOwner
                     )
+                    // A complete busy-only refusal opens the recovery dialog. Announce
+                    // cancellation only if the user actually cancels that choice.
+                    if case .doNotSleep(reason: .terminalFailure, outcomes: _)? = decision,
+                       self.recoveryResults === context.results, !context.results.sleepRecoveryTargets.isEmpty {
+                        return
+                    }
                     let fallbackReason = self.manualEjectAndSleepFallbackReason(
                         for: decision
                     )
@@ -3314,7 +3504,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             guidance.append(String(localized: "The disk disconnected before clean eject completed. Reconnect it, then choose Eject and Sleep again."))
         }
         if failures.contains(.forceDisabled) {
-            guidance.append(String(localized: "A disk is busy. Keep it connected, close the app using it, and try again, or enable Allow Force Unmount in Settings."))
+            guidance.append(String(localized: "Keep the busy drive connected. Resolve the failed eject in the DiskOUT menu, then choose Eject and Sleep again."))
         }
         if failures.contains(.busy) {
             guidance.append(String(localized: "A disk is still busy, and Eject and Sleep could not complete the allowed Force step. Keep it connected, close the app using it, then choose Eject and Sleep again."))
@@ -3647,9 +3837,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             deadline: Date().addingTimeInterval(24),
             selectedVolumePaths: retryTargets.map { Set($0.map(\.path)) },
             remountDestination: .nextWake,
-            forceFallbackOverride: trigger.effectiveForceFallback(
-                masterEnabled: SettingsStore.forceFallbackEnabled
-            ),
             manualResults: manualResults,
             retryTargets: retryTargets
         )
@@ -3658,6 +3845,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     @discardableResult
+    private func ejectInventory(_ selectedVolumePaths: Set<String>? = nil) -> SleepAutomaticInventorySnapshot? {
+        DAInventory.shared.automaticSleepVolumeSnapshot(
+            selectedVolumePaths: selectedVolumePaths
+        )
+    }
+
+    /// An excluded-only or empty setup must not interrupt Music or Photos. The actual
+    /// unmount takes a fresh inventory after any app exits, never this earlier snapshot.
+    private func hasLibraryEjectTarget(automatic: Bool) -> Bool {
+        guard let snapshot = ejectInventory() else { return false }
+        if !automatic { return snapshot.volumes.contains(where: \.isEjectTarget) }
+        guard !AutoEjectPause.isPaused else { return false }
+        let candidates = snapshot.volumes.map {
+            AutomaticEjectCandidate(drive: $0.drive, identity: $0.identity, isEjectTarget: $0.isEjectTarget)
+        }
+        return !Self.filterAutoEjectExclusions(candidates).kept.isEmpty
+    }
+
     private func ejectAllForSleep(operationID: String,
                                   applyExcludeFilter: Bool = true,
                                   context: String = "sleep",
@@ -3669,12 +3874,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                                   selectedVolumePaths: Set<String>? = nil,
                                   remountDestination: CleanUnmountRemountDestination =
                                       .currentAutomaticWake,
-                                  forceFallbackOverride: Bool? = nil,
+                                  manualRecovery: ManualEjectRecovery? = nil,
+                                  sleepRetry: SleepRetry? = nil,
                                   expectedManualIdentity: ManualDiskIdentity? = nil,
                                   manualResults: ManualDiskResultLedger? = nil,
                                   retryTargets: [ManualEjectRetryTarget]? = nil,
                                   reconnectBatch: LidReconnectBatch? = nil,
-                                  lidGeneration: UInt64? = nil) -> SleepEjectBatchResult {
+                                  lidGeneration: UInt64? = nil,
+                                  displayGeneration: UInt64? = nil) -> SleepEjectBatchResult {
         characterPromotionDiskActivity.begin()
         defer { characterPromotionDiskActivity.end() }
         if applyExcludeFilter && AutoEjectPause.isPaused {
@@ -3683,9 +3890,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         let operationDeadline = deadline ?? Date().addingTimeInterval(24)
         let listStarted = Date()
-        guard let sleepSnapshot = DAInventory.shared.automaticSleepVolumeSnapshot(
-            selectedVolumePaths: selectedVolumePaths
-        ) else {
+        guard let sleepSnapshot = ejectInventory(selectedVolumePaths) else {
             for target in retryTargets ?? [] {
                 manualResults?.rememberEjectTarget(target)
                 manualResults?.record(key: target.path, name: target.name, outcome: .failed)
@@ -3704,6 +3909,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                   selected.allSatisfy({ $0.identity.wholeDiskBSD == expected.wholeDiskBSD
                     && $0.identity.generation == expected.generation
                     && $0.identity.mediaRegistryEntryID == expected.mediaRegistryEntryID }) else {
+                return SleepEjectBatchResult(attempted: [], success: [], failure: [],
+                                             remountTargets: [], manualAttemptID: nil)
+            }
+        }
+        let forceWasConfirmed = manualRecovery?.forceIfBusy == true || sleepRetry?.forceIfBusy == true
+        if let retry = manualRecovery?.target {
+            // Only one previously refused physical disk, with exactly the same mounted siblings,
+            // can receive this consent. Never transfer it to a batch or a sleep command.
+            guard !applyExcludeFilter, trigger == .ejectAndSleep, manualAttemptStartedAtNanoseconds == nil, sleepRetry == nil,
+                  let manualResults, manualResults.batchScope == nil,
+                  selectedVolumePaths == [retry.path], let original = expectedManualIdentity,
+                  let selected = sleepSnapshot.volumes.first(where: { $0.drive.url.path == retry.path && $0.isEjectTarget }),
+                  retry.matches(original, mountedVolumeBSDs: selected.identity.mountedVolumeBSDs),
+                  !forceWasConfirmed || SettingsStore.manualForceEnabled else {
                 return SleepEjectBatchResult(attempted: [], success: [], failure: [],
                                              remountTargets: [], manualAttemptID: nil)
             }
@@ -3736,6 +3955,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         log.info("cycle \(operationID, privacy: .public) \(context, privacy: .public) eject list complete source=DA-atomic count=\(candidates.count, privacy: .public) elapsed=\(self.elapsedText(since: listStarted), privacy: .public)s")
 
         var preflightFailures: [(String, String)] = []
+        var skippedForSleep: [(name: String, reason: ManualDiskOutcome)] = []
         var forcedInventoryRevision: UInt64?
         var forcedActivitySnapshot: ForcedSleepActivitySnapshot?
         var forcedMountedPhysicalDisks = Set<String>()
@@ -3781,6 +4001,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 )
             }
             let decision = ForcedSleepPhysicalProtectionPolicy.evaluate(protectionInputs)
+            for index in protectionInputs.indices where protectionInputs[index].isEjectTarget && protectionInputs[index].isProtected {
+                skippedForSleep.append((originalCandidates[index].drive.name, .excluded))
+            }
             preflightFailures.append(contentsOf: decision.blockedTargetIndices.sorted().map { index in
                 (originalCandidates[index].drive.name,
                  "Physical backing identity was unresolved or shared with a protected volume")
@@ -3810,7 +4033,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                         success: [],
                         failure: preflightFailures + candidates.map { ($0.drive.name, message) },
                         remountTargets: [],
-                        manualAttemptID: nil
+                        manualAttemptID: nil,
+                        skippedForSleep: skippedForSleep
                     )
                 }
                 let activitySnapshot = DiskIOMonitor.shared.refreshedForcedSleepActivitySnapshot(
@@ -3826,7 +4050,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                         success: [],
                         failure: preflightFailures + candidates.map { ($0.drive.name, message) },
                         remountTargets: [],
-                        manualAttemptID: nil
+                        manualAttemptID: nil,
+                        skippedForSleep: skippedForSleep
                     )
                 }
                 forcedInventoryRevision = revision
@@ -3860,10 +4085,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         var forcedBackingByRequestKey: [SleepUnmountGroupKey: Set<String>] = [:]
         switch mode {
         case .established:
-            effectiveForceFallback = manualResults?.batchScope == nil && (forceFallbackOverride
-                ?? trigger.effectiveForceFallback(
-                    masterEnabled: SettingsStore.forceFallbackEnabled
-                ))
+            effectiveForceFallback = manualResults?.batchScope == nil && trigger.effectiveForceFallback(
+                lidEnabled: SettingsStore.lidForceEnabled,
+                confirmedManualRetry: forceWasConfirmed && SettingsStore.manualForceEnabled
+            )
             requests = SleepUnmountPolicy.requests(
                 for: targets,
                 forceFallback: effectiveForceFallback
@@ -3894,12 +4119,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 backingPhysicalDisksByRequest: requestPlans.map { $0.backing },
                 assessments: requestPlans.map { $0.assessment }
             )
+            let originalLabels = SleepUnmountBatchPresentationPolicy.labelsByRequest(initialRequests)
+            func recordSkipped(_ request: SleepUnmountRequest, _ reason: ManualDiskOutcome) {
+                for label in originalLabels[request.key] ?? request.targets.map(\.name) {
+                    skippedForSleep.append((label, reason))
+                }
+            }
             for index in eligibility.ownershipBlockedRequestIndices.sorted() {
                 let blocked = requestPlans[index]
+                recordSkipped(blocked.request, .unchecked)
                 log.notice("cycle \(operationID, privacy: .public) forcedSleep skipped ambiguous/unresolved physical ownership bsd=\(blocked.request.wholeDiskBSD ?? "-", privacy: .public) backing=\(blocked.backing?.sorted() ?? [], privacy: .public)")
             }
             for index in eligibility.activityBlockedRequestIndices.sorted() {
                 let blocked = requestPlans[index]
+                recordSkipped(blocked.request, blocked.assessment == .active ? .inUse : .unchecked)
                 log.notice("cycle \(operationID, privacy: .public) forcedSleep skipped physical request bsd=\(blocked.request.wholeDiskBSD ?? "-", privacy: .public) activity=\(String(describing: blocked.assessment), privacy: .public)")
             }
             requests = eligibility.allowedRequestIndices.sorted().compactMap { index in
@@ -3909,8 +4142,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 return allowed.request
             }
         }
+        if let retry = sleepRetry {
+            // Never carry consent across a replacement, a new sibling, a remount, or a new drive.
+            // Exactly one original refusal must match each whole-disk request and vice versa.
+            guard !applyExcludeFilter, trigger == .ejectAndSleep, manualAttemptStartedAtNanoseconds != nil,
+                  manualResults?.requestsSleep == true, manualResults?.batchScope == nil,
+                  manualRecovery == nil, selectedVolumePaths == nil, retryTargets == nil,
+                  !retry.forceIfBusy || SettingsStore.manualForceEnabled,
+                  !requests.isEmpty, requests.count == retry.targets.count,
+                  Set(retry.targets.map(\.path)).count == requests.count,
+                  requests.allSatisfy({ request in
+                      guard let disk = Self.manualIdentity(for: request),
+                            let siblings = request.mountedVolumeBSDs, !siblings.isEmpty else { return false }
+                      let identity = ManualDiskIdentity(session: diskIdentitySession, wholeDiskBSD: disk.wholeDiskBSD,
+                                                       generation: disk.physicalGeneration, mediaRegistryEntryID: disk.mediaRegistryEntryID)
+                      return retry.targets.contains { target in
+                          request.targets.contains { $0.volumePath == target.path }
+                              && target.matches(identity, mountedVolumeBSDs: siblings)
+                      }
+                  }) else {
+                let message = String(localized: "Disk state changed. Check the drives and try again.")
+                return SleepEjectBatchResult(attempted: [], success: [],
+                    failure: [(String(localized: "External drives"), message)], remountTargets: [], manualAttemptID: nil)
+            }
+        }
         let labelsByRequest = SleepUnmountBatchPresentationPolicy.labelsByRequest(requests)
-        if let manualResults, let scope = manualResults.batchScope, !requests.isEmpty {
+        let safeScope: ManualBatchScope? = {
+            if case .screenSaver = trigger { return .quick }
+            return manualResults?.batchScope
+        }()
+        if let scope = safeScope, !requests.isEmpty {
             let holds = manualBatchHolds(in: sleepSnapshot, scope: scope, deadline: operationDeadline)
             requests.removeAll { request in
                 let reason: ManualDiskOutcome?
@@ -3918,7 +4179,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 guard let reason else { return false }
                 let labels = labelsByRequest[request.key] ?? request.targets.map(\.name)
                 for (target, label) in zip(request.targets, labels) {
-                    manualResults.record(key: target.volumePath, name: label, outcome: reason)
+                    if let manualResults {
+                        manualResults.record(key: target.volumePath, name: label, outcome: reason)
+                    } else {
+                        preflightFailures.append((label, reason.title))
+                    }
                 }
                 log.notice("cycle \(operationID, privacy: .public) batch kept \(request.wholeDiskBSD ?? "-", privacy: .public) reason=\(String(describing: reason), privacy: .public)")
                 return true
@@ -3981,7 +4246,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                                          success: [],
                                          failure: preflightFailures,
                                          remountTargets: [],
-                                         manualAttemptID: manualAttemptID)
+                                         manualAttemptID: manualAttemptID,
+                                         skippedForSleep: skippedForSleep)
         }
 
         func forcedSubmissionAuthorizer(
@@ -4161,6 +4427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         var success: [String] = []
         var failure = preflightFailures
         var remountTargets = Set<SleepRemountTarget>()
+        var usedForce = false
         var completedRequestKeys = Set<SleepUnmountGroupKey>()
         let batchReturnState = SleepEjectBatchReturnState()
         let group = DispatchGroup()
@@ -4189,8 +4456,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 log.info("cycle \(operationID, privacy: .public) → \(context, privacy: .public) unmount start names=\(names, privacy: .public) at \(volumePath, privacy: .public) bsd=\(request.wholeDiskBSD ?? "-", privacy: .public) generation=\(request.physicalGeneration.map(String.init) ?? "-", privacy: .public) forceFallback=\(request.allowsForceFallback, privacy: .public)")
                 let submissionAuthorizer: SleepDAUnmountSubmissionAuthorizer? = {
                     if let startedAt = manualAttemptStartedAtNanoseconds {
-                        return { _, submission in
-                            self.authorizeManualEjectAndSleepUnmountSubmission(
+                        return { forced, submission in
+                            guard !forced || (sleepRetry?.forceIfBusy == true && request.allowsForceFallback
+                                              && SettingsStore.manualForceEnabled) else {
+                                return .denied("Eject and Sleep force was not explicitly authorized for this disk")
+                            }
+                            return self.authorizeManualEjectAndSleepUnmountSubmission(
                                 startedAtNanoseconds: startedAt,
                                 submission: submission
                             )
@@ -4201,6 +4472,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                             self.authorizeLidSubmission(generation, forced: forced, submission: submission)
                         }
                     }
+                    if trigger == .lidClose {
+                        // A stale lid event without its physical close generation cannot authorize a force.
+                        return { _, _ in .denied("missing closed-lid generation") }
+                    }
+                    if let generation = displayGeneration {
+                        return { forced, submission in
+                            self.autoEjectStateLock.lock()
+                            defer { self.autoEjectStateLock.unlock() }
+                            guard !forced, DisplaySleepEject.enabled, !AutoEjectPause.isPaused,
+                                  self.sleepEpisodeCoordinator.currentDisplayGeneration == generation else {
+                                return .denied("display woke or display-sleep eject disabled")
+                            }
+                            submission()
+                            return .submitted
+                        }
+                    }
+                    if case let .screenSaver(generation) = trigger {
+                        return { forced, submission in
+                            self.authorizeScreenSaverSubmission(generation, forced: forced, submission: submission)
+                        }
+                    }
                     if manualResults?.batchScope != nil {
                         return { forced, submission in
                             guard !forced else { return .denied("batch eject cannot join a force request") }
@@ -4209,6 +4501,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                         }
                     }
                     if let forced = forcedSubmissionAuthorizer(for: request) { return forced }
+                    if expectedManualIdentity != nil {
+                        return { forced, submission in
+                            guard !forced || (forceWasConfirmed && SettingsStore.manualForceEnabled) else {
+                                return .denied("manual force was not explicitly authorized")
+                            }
+                            submission()
+                            return .submitted
+                        }
+                    }
                     guard applyExcludeFilter else { return nil }
                     return { _, submission in
                         guard !AutoEjectPause.isPaused else { return .denied("auto-eject paused") }
@@ -4221,6 +4522,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     return preparedForcedRequestsByKey[request.key]
                         ?? .unavailable("forced-sleep batch preparation result was missing")
                 }()
+                let rememberRefusal = {
+                    guard let manualResults, manualResults.batchScope == nil, !forceWasConfirmed,
+                          let disk = Self.manualIdentity(for: request),
+                          let siblings = request.mountedVolumeBSDs, !siblings.isEmpty,
+                          let target = request.targets.first(where: { target in
+                              sleepSnapshot.volumes.contains { $0.isEjectTarget && $0.drive.url.path == target.volumePath }
+                          }) else { return }
+                    let identity = ManualDiskIdentity(session: self.diskIdentitySession, wholeDiskBSD: disk.wholeDiskBSD,
+                                                      generation: disk.physicalGeneration, mediaRegistryEntryID: disk.mediaRegistryEntryID)
+                    manualResults.rememberBusyRefusal(.init(path: target.volumePath, name: names.joined(separator: ", "),
+                                                             identity: identity, mountedVolumeBSDs: siblings),
+                                                      paths: request.targets.map(\.volumePath))
+                }
                 let result = self.unmountRequestForSleep(volumePath: volumePath,
                                                          requestKey: request.key,
                                                          wholeDiskBSDName: request.wholeDiskBSD,
@@ -4236,6 +4550,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                                                          manualStartedAtNanoseconds: manualAttemptStartedAtNanoseconds,
                                                          preparedNormalRequest: preparedNormalRequest,
                                                          submissionAuthorizer: submissionAuthorizer,
+                                                         allowTimeoutForce: trigger == .lidClose,
+                                                         onNormalBusy: rememberRefusal,
                                                          onManualOutcome: recordOutcome,
                                                          onWaiterTimeout: manualAttemptID.map { attemptID in
                                                              { requestWasForced in
@@ -4352,6 +4668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 let finishedAfterBatchReturn = batchReturnState.hasReturned
                 let acceptedCleanSuccess = result.success && cleanTarget != nil
                 if acceptedCleanSuccess {
+                    usedForce = usedForce || result.requestWasForced
                     success.append(contentsOf: names)
                     if let cleanTarget {
                         remountTargets.insert(cleanTarget)
@@ -4443,6 +4760,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let completedSuccess = success
         var completedFailure = failure
         let completedRemountTargets = remountTargets
+        let completedWithForce = usedForce
         let unfinishedNames = SleepUnmountBatchPresentationPolicy.unfinishedLabels(
             requests: requests,
             completedRequestKeys: completedRequestKeys,
@@ -4461,7 +4779,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             success: completedSuccess,
             failure: completedFailure,
             remountTargets: completedRemountTargets,
-            manualAttemptID: manualAttemptID
+            manualAttemptID: manualAttemptID,
+            usedForce: completedWithForce,
+            skippedForSleep: skippedForSleep
         )
     }
 
@@ -4486,6 +4806,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         volumePath: String,
         expectedIdentity: ManualDiskIdentity,
         manualResults: ManualDiskResultLedger,
+        manualRecovery: ManualEjectRecovery? = nil,
         operationID: String? = nil
     ) -> ManualDiskOutcome {
         characterPromotionDiskActivity.begin()
@@ -4500,7 +4821,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             deadline: Date().addingTimeInterval(24),
             selectedVolumePaths: Set([volumePath]),
             remountDestination: .nextWake,
-            forceFallbackOverride: SettingsStore.forceFallbackEnabled,
+            manualRecovery: manualRecovery,
             expectedManualIdentity: expectedIdentity,
             manualResults: manualResults
         )
@@ -4531,6 +4852,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                                         manualStartedAtNanoseconds: UInt64? = nil,
                                         preparedNormalRequest: PreparedSleepDAUnmount? = nil,
                                         submissionAuthorizer: SleepDAUnmountSubmissionAuthorizer? = nil,
+                                        allowTimeoutForce: Bool = true,
+                                        onNormalBusy: (() -> Void)? = nil,
                                         onManualOutcome: ((ManualDiskOutcome) -> Void)? = nil,
                                         onWaiterTimeout: ((Bool) -> Void)? = nil,
                                         onLateTerminal: ((EjectAndSleepDiskEvent) -> Void)? = nil,
@@ -4663,7 +4986,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
         func observe(_ request: PendingSleepDAUnmount) {
             pendingRequests.track(request) { evidence in
-                let action = consume(evidence, requestWasForced: request.force)
+                // The waiting worker alone owns escalation. An observer can settle the
+                // existing request but cannot carry out a new force action after it returns.
+                let action = consume(evidence, requestWasForced: request.force, allowsForce: false)
                 if case .callbackSuccess = evidence {
                     onManualOutcome?(request.force ? .forced : .ejected)
                 }
@@ -4692,6 +5017,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     awaitsPendingRequestTerminal: awaitsPending
                 )
             case let .evidence(.callbackFailure(status, reason), requestWasForced):
+                if !requestWasForced && status.isForceEligible { onNormalBusy?() }
                 log.notice("cycle \(operation, privacy: .public) \(context, privacy: .public) DA unmount declined actualMode=\(requestWasForced ? "force" : "normal", privacy: .public) status=0x\(String(status.rawValue, radix: 16, uppercase: true), privacy: .public) reason=\(reason, privacy: .public)")
                 return SleepUnmountAttemptResult(
                     success: false,
@@ -4725,6 +5051,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
 
         func presentLate(_ terminal: SleepUnmountEscalationTerminal) {
+            if case let .evidence(.callbackFailure(status, _), false) = terminal, status.isForceEligible {
+                onNormalBusy?()
+            }
             if case let .evidence(.callbackSuccess, forced) = terminal {
                 onManualOutcome?(forced ? .forced : .ejected)
             } else { onManualOutcome?(.failed) }
@@ -4764,9 +5093,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             }
         }
 
+        // Only lid close has a two-second force watchdog. An explicit manual recovery
+        // may escalate on a real busy reply within its budget, never on elapsed time alone.
         let normalWait = SleepUnmountForceWatchdogPolicy.normalWaitDuration(
             remainingBudget: normalBudget,
-            allowsForceFallback: allowForceFallback
+            allowsForceFallback: allowForceFallback && allowTimeoutForce
         )
         let normalResult = rawWait(
             force: false,
@@ -4815,13 +5146,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             )
             let action = coordinator.consume(
                 .normalCallbackTimedOut,
-                allowsForceFallback: SleepUnmountForceWatchdogPolicy.allowsTimeoutEscalation(
+                allowsForceFallback: allowTimeoutForce && SleepUnmountForceWatchdogPolicy.allowsTimeoutEscalation(
                     initialRemainingBudget: normalBudget,
                     currentRemainingBudget: forceBudget,
                     allowsForceFallback: allowForceFallback
                 )
             )
-            // The watchdog transition owns the 2-second boundary before the observer is installed.
+            // Decide whether to escalate before installing the observer.
             // Sticky evidence then replays any callback that arrived in between without losing it.
             observe(request)
             shouldSubmitForce = action == .submitForce
@@ -4868,21 +5199,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 manualStartedAtNanoseconds: manualStartedAtNanoseconds
             )
             guard remaining > 0 else {
+                // Resolve the proposed force that can no longer be submitted. A normal
+                // request that is still outstanding can still settle with a late success.
+                let message = "The unmount deadline expired before Whole|Force could start"
+                _ = coordinator.consume(.forceUnavailable,
+                                         terminal: .unavailable(message, requestWasForced: false),
+                                         allowsForceFallback: false)
                 let awaitsPending = pendingRequests.seal {
                     onPendingRequestTerminal?()
+                }
+                if let terminal = coordinator.wait(timeout: 0) {
+                    return attempt(from: terminal, awaitsPending: awaitsPending)
                 }
                 onWaiterTimeout?(false)
                 coordinator.observeTerminal(presentLate)
                 return SleepUnmountAttemptResult(
                     success: false,
-                    errorMessage: "The unmount deadline expired before Whole|Force could start",
+                    errorMessage: message,
                     dissenterStatus: nil,
                     requestWasForced: false,
                     status: .deadlineExpired,
                     awaitsPendingRequestTerminal: awaitsPending
                 )
             }
-            log.notice("cycle \(operation, privacy: .public) \(context, privacy: .public) DA normal Whole did not complete cleanly within 2.0s or returned busy; submitting or joining one episode Whole|Force request remaining=\(String(format: "%.2f", remaining), privacy: .public)s")
+            log.notice("cycle \(operation, privacy: .public) \(context, privacy: .public) DA normal Whole returned busy or reached the lid timeout. Submitting or joining one Whole|Force request remaining=\(String(format: "%.2f", remaining), privacy: .public)s")
             let forceResult = rawWait(
                 force: true,
                 timeout: 0
@@ -5120,7 +5460,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     // MARK: - Sleep
 
+    // macOS distributes saver events separately from screen lock and display power.
+    // Ignore all payloads. These hints never authorize force, application quits or a selected path.
+    private func setupScreenSaverObservers(
+        start: Notification.Name = Notification.Name("com.apple.screensaver.didstart"),
+        stop: Notification.Name = Notification.Name("com.apple.screensaver.didstop")
+    ) {
+        let center = DistributedNotificationCenter.default()
+        center.addObserver(self, selector: #selector(screenSaverStarted),
+                           name: start, object: nil)
+        center.addObserver(self, selector: #selector(screenSaverStopped),
+                           name: stop, object: nil)
+    }
+
     private func setupSleepObserver() {
+        setupScreenSaverObservers()
         let nc = NSWorkspace.shared.notificationCenter
         nc.addObserver(self, selector: #selector(systemWillSleep),
                        name: NSWorkspace.willSleepNotification, object: nil)
@@ -5329,11 +5683,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         guard count > 0 else { return (false, false) }
         var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
         guard CGGetOnlineDisplayList(count, &displays, &count) == .success else { return nil }
-        let external = displays.prefix(Int(count)).filter { CGDisplayIsBuiltin($0) == 0 }
-        return (!external.isEmpty, external.contains {
-            CGDisplayIsActive($0) != 0 ||
-                (CGDisplayMirrorsDisplay($0) != kCGNullDirectDisplay && CGDisplayIsAsleep($0) == 0)
-        })
+        return LidDisplay.externalStatus(displays.prefix(Int(count)).map(LidDisplay.read))
     }
 
     @objc private func clamshellDisplaysChanged() {
@@ -5363,6 +5713,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 Self.lidLibraryAppOwner(generation: openingGeneration)
             )
             let remountSchedule = sleepEpisodeCoordinator.lidDidOpen()
+            saveClosedLidRecoveryLocked()
             _lastClamshellCloseAtNanoseconds = nil
             autoEjectStateLock.unlock()
             sleepEjectStateLock.lock()
@@ -5388,6 +5739,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         automaticRemountCommandGate.lock()
         autoEjectStateLock.lock()
         let lidTransition = sleepEpisodeCoordinator.lidDidClose()
+        if lidTransition.isNewEpisode { saveClosedLidRecoveryLocked() }
         _lastClamshellCloseAtNanoseconds = SleepLidAttributionPolicy.updatedCloseTimestamp(
             previousNanoseconds: _lastClamshellCloseAtNanoseconds,
             observedAtNanoseconds: DispatchTime.now().uptimeNanoseconds,
@@ -5751,14 +6103,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 forceClaims)
     }
 
+    private static func currentBootSession() -> UUID? {
+        var buffer = [CChar](repeating: 0, count: 64)
+        var size = buffer.count
+        let status = buffer.withUnsafeMutableBytes {
+            sysctlbyname("kern.bootsessionuuid", $0.baseAddress, &size, nil, 0)
+        }
+        guard status == 0, size == 37, buffer[36] == 0 else { return nil }
+        return UUID(uuidString: String(cString: buffer))
+    }
+
+    /// Snapshot while holding autoEjectStateLock. The serial writer preserves open/close
+    /// ordering without blocking Disk Arbitration approval or a sleep acknowledgement.
+    private func saveClosedLidRecoveryLocked() {
+        guard let boot = lidRecoveryBootSession else { return }
+        let record = ClosedLidRemountRecord(bootSession: boot, lidClosed: sleepEpisodeCoordinator.isLidClosed,
+                                           pending: sleepEpisodeCoordinator.pendingTargets)
+        lidRecoveryWrites.async { ClosedLidRemountRecord.save(record, in: .standard) }
+    }
+
+    private func startClosedLidRecovery() {
+        let boot = Self.currentBootSession()
+        autoEjectStateLock.lock()
+        lidRecoveryBootSession = boot
+        let generation = sleepEpisodeCoordinator.lidGeneration
+        let closed = sleepEpisodeCoordinator.isLidClosed
+        autoEjectStateLock.unlock()
+        guard let record = ClosedLidRemountRecord.read(from: .standard, bootSession: boot, lidClosed: closed) else {
+            if UserDefaults.standard.object(forKey: ClosedLidRemountRecord.key) != nil {
+                autoEjectStateLock.lock()
+                if boot == nil {
+                    lidRecoveryWrites.async { ClosedLidRemountRecord.save(nil, in: .standard) }
+                } else {
+                    saveClosedLidRecoveryLocked()
+                }
+                autoEjectStateLock.unlock()
+            }
+            return
+        }
+        DAInventory.shared.recoverClosedLidTargets(record) { [weak self] targets in
+            guard let self else { return }
+            self.autoEjectStateLock.lock()
+            guard self.sleepEpisodeCoordinator.lidGeneration == generation else {
+                self.autoEjectStateLock.unlock()
+                return
+            }
+            // An opening during DA enumeration may already have requested a remount.
+            // Use the same coordinator and final media checks as a late unmount callback.
+            let schedule = targets.isEmpty ? nil : self.sleepEpisodeCoordinator.recordCleanUnmountTargets(
+                targets, operationID: "closedLidRestart", reason: "restoredAfterRestart")
+            self.saveClosedLidRecoveryLocked()
+            self.autoEjectStateLock.unlock()
+            log.notice("closed-lid restart restored=\(targets.count, privacy: .public) saved=\(record.connections.count, privacy: .public) targets=\(targets.sorted(), privacy: .public)")
+            if let schedule { self.scheduleAutomaticRemount(schedule, trigger: "openedDuringRestart") }
+        }
+    }
+
     private func configureSSDMountDeferral() {
         DAInventory.shared.closedLidEpisode = { [weak self] in self?.currentClosedLidGeneration() }
         DAInventory.shared.deferReconnectMount = { [weak self] target, episode in
             guard let self else { return false }
             self.autoEjectStateLock.lock()
             defer { self.autoEjectStateLock.unlock() }
-            return self.sleepEpisodeCoordinator.deferReconnectMount(target, connectedDuring: episode,
-                                                                     enabled: LidCloseEject.allowsEject)
+            let accepted = self.sleepEpisodeCoordinator.deferReconnectMount(target, connectedDuring: episode,
+                                                                            enabled: LidCloseEject.allowsEject)
+            if accepted { self.saveClosedLidRecoveryLocked() }
+            return accepted
         }
     }
 
@@ -5838,7 +6248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         defer { autoEjectStateLock.unlock() }
         guard sleepEpisodeCoordinator.isLidClosed, sleepEpisodeCoordinator.lidGeneration == generation,
               LidCloseEject.allowsEject,
-              !forced || SettingsStore.forceFallbackEnabled else {
+              !forced || SettingsStore.lidForceEnabled else {
             return .denied("lid authorization changed before submission")
         }
         submission()
@@ -5949,6 +6359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             reason: reason
         )
         let storedTargets = sleepEpisodeCoordinator.pendingTargets
+        if !disks.isEmpty && sleepEpisodeCoordinator.isLidClosed { saveClosedLidRecoveryLocked() }
         autoEjectStateLock.unlock()
         log.info("cycle \(operationID, privacy: .public) automatic clean targets unioned reason=\(reason, privacy: .public) added=\(disks.sorted(), privacy: .public) stored=\(storedTargets.sorted(), privacy: .public)")
         if let remountSchedule {
@@ -6126,6 +6537,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         sleepEjectStateLock.unlock()
 
+        let displayGeneration: UInt64? = trigger.isDisplaySleep ? currentDisplaySleepGeneration() : nil
         beginAutomaticEject(operationID: operation, reason: reason)
 
         sleepEjectQueue.async { [weak self] in
@@ -6134,7 +6546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 group.leave()
                 return
             }
-            log.info("cycle \(operation, privacy: .public) automatic eject worker started reason=\(reason, privacy: .public) trigger=\(trigger.logLabel, privacy: .public) forceAllowed=\(trigger.effectiveForceFallback(masterEnabled: SettingsStore.forceFallbackEnabled), privacy: .public) dispatchLatency=\(self.elapsedText(since: requestedAt), privacy: .public)s")
+            log.info("cycle \(operation, privacy: .public) automatic eject worker started reason=\(reason, privacy: .public) trigger=\(trigger.logLabel, privacy: .public) forceAllowed=\(trigger.effectiveForceFallback(lidEnabled: SettingsStore.lidForceEnabled, confirmedManualRetry: false), privacy: .public) dispatchLatency=\(self.elapsedText(since: requestedAt), privacy: .public)s")
             let attemptSucceeded: Bool
             if reason == "forcedPowerSleep" {
                 attemptSucceeded = self.performForcedSleepEject(
@@ -6143,8 +6555,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     forceClaims: selectedForceClaims,
                     deadline: operationDeadline
                 )
+            } else if case let .screenSaver(generation) = trigger {
+                attemptSucceeded = self.performScreenSaverEject(operation: operation, generation: generation,
+                                                                forceClaims: selectedForceClaims, deadline: operationDeadline)
             } else if trigger.isDisplaySleep {
                 attemptSucceeded = self.performDisplaySleepEject(operation: operation,
+                                                                 displayGeneration: displayGeneration,
                                                                  totalStarted: requestedAt,
                                                                  forceClaims: selectedForceClaims,
                                                                  deadline: operationDeadline)
@@ -6307,6 +6723,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         log.notice("cycle \(task.operationID, privacy: .public) NSWorkspace willSleep fallback received; trigger=\(trigger.logLabel, privacy: .public) async eject \((task.started ? "started" : "joined"), privacy: .public)")
     }
 
+    private func reportLidResult(_ result: SleepEjectBatchResult, generation: UInt64,
+                                 claims: SleepEpisodeForceClaimLedger) {
+        guard SettingsStore.lidSoundsEnabled, LidCloseEject.allowsEject,
+              currentClosedLidGeneration() == generation else { return }
+        let targets = result.remountTargets
+        let check = DAInventory.shared.verifyUnmounted(targets, forLidCue: true)
+        let forceUsed = result.usedForce || claims.hasForceClaim
+        guard let initial = LidEjectCue.result(attempted: result.attempted.count, successful: result.success.count,
+                                         failed: !result.failure.isEmpty || sleepUnmountActivityTracker.activeCount > 0,
+                                         confirmedPhysicalTargets: targets.count, forceUsed: forceUsed,
+                                         verification: check.status) else { return }
+        let completed = Date()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, SettingsStore.lidSoundsEnabled, LidCloseEject.allowsEject,
+                  self.currentClosedLidGeneration() == generation,
+                  (0...1).contains(Date().timeIntervalSince(completed)) else { return }
+            let cue = initial.rechecked(
+                inventoryUnchanged: DAInventory.shared.isCurrentSnapshotRevision(check.revision),
+                unmountActive: self.sleepUnmountActivityTracker.activeCount > 0,
+                forceClaimed: claims.hasForceClaim
+            )
+            if let previous = self.lastLidCue, previous.generation == generation,
+               previous.cue == cue, previous.targets == targets { return }
+            self.lastLidCue = (generation, cue, targets)
+            cue.play()
+        }
+    }
+
     private func performSystemSleepEject(operation: String,
                                          totalStarted: Date,
                                          reason: String,
@@ -6319,7 +6763,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if let generation, currentClosedLidGeneration() != generation {
             return true
         }
-        log.notice("cycle \(operation, privacy: .public) willSleep handler settings source=\(reason, privacy: .public) trigger=\(trigger.logLabel, privacy: .public) sleepEject=\(SleepEject.enabled, privacy: .public) displaySleepEject=\(DisplaySleepEject.enabled, privacy: .public) forceFallback=\(SettingsStore.forceFallbackEnabled, privacy: .public) effectiveForce=\(trigger.effectiveForceFallback(masterEnabled: SettingsStore.forceFallbackEnabled), privacy: .public) libraryMgmt=\(LibraryAppManagement.enabled, privacy: .public)")
+        log.notice("cycle \(operation, privacy: .public) willSleep handler settings source=\(reason, privacy: .public) trigger=\(trigger.logLabel, privacy: .public) sleepEject=\(SleepEject.enabled, privacy: .public) displaySleepEject=\(DisplaySleepEject.enabled, privacy: .public) lidForceEnabled=\(SettingsStore.lidForceEnabled, privacy: .public) effectiveForce=\(trigger.effectiveForceFallback(lidEnabled: SettingsStore.lidForceEnabled, confirmedManualRetry: false), privacy: .public) libraryMgmt=\(LibraryAppManagement.enabled, privacy: .public)")
         // Lid close keeps its dedicated opt-in. Every other system-sleep classification uses the
         // shared SleepEject switch and remains normal-only; the IOKit-confirmed forced-sleep
         // experiment may supersede this route at its earlier boundary.
@@ -6331,7 +6775,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         log.info("cycle \(operation, privacy: .public) EJECT(sleep) START")
 
         // 외장 라이브러리 앱 자동 종료 (Music / Photos) — 옵션 ON 시 추출 직전.
-        if LibraryAppManagement.enabled {
+        if LibraryAppManagement.enabled && hasLibraryEjectTarget(automatic: true) {
             let quitStarted = Date()
             LibraryAppHandler.quitLibraryApps()
             log.info("cycle \(operation, privacy: .public) EJECT(sleep) library apps quit complete elapsed=\(self.elapsedText(since: quitStarted), privacy: .public)s")
@@ -6353,6 +6797,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         // Sleep 추출 실패는 부재 중 발생한 negative event → 알림 센터에 보관.
         // unmount 안 된 채 sleep 진입했으니 dock 분리 시 file system 손상 위험.
         // sleep 진입 직전이지만 UNUserNotificationCenter 는 OS-level 이라 등록만 되면 OS 가 처리.
+        if lidCaused, let generation {
+            reportLidResult(r, generation: generation, claims: forceClaims)
+        }
         if !r.failure.isEmpty,
            generation.map({ $0 == currentClosedLidGeneration() && LidCloseEject.allowsEject }) ?? true {
             let failedNames = r.failure.map { $0.0 }.joined(separator: ", ")
@@ -6368,6 +6815,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// best-effort only: the protected batch captures authoritative inventory + activity, selects
     /// confirmed-idle physical requests, submits normal DA unmount once, and returns at the short
     /// deadline regardless of outcome.
+    /// Capture the pre-sleep result once. A later callback or wake may change what is mounted.
+    /// Do not wait for notification delivery while IOKit is waiting for its acknowledgement.
+    private func archiveSleepRemainder(_ result: SleepEjectBatchResult) {
+        guard !result.skippedForSleep.isEmpty || !result.failure.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in
+            let unconfirmed = String(localized: "Eject not confirmed")
+            let failed = result.failure.map { name, _ in
+                let label = name == "External drives" ? String(localized: "External drives") : name
+                return "\(label) — \(unconfirmed)"
+            }
+            let kept = result.skippedForSleep.map { "\($0.name) — \($0.reason.title)" }
+            self?.notify(title: String(localized: "Drives not confirmed ejected before sleep"),
+                         body: (failed.sorted() + kept).joined(separator: "\n"),
+                         archived: true, kind: .sleepRemainder)
+        }
+    }
+
     private func performForcedSleepEject(operation: String,
                                          totalStarted: Date,
                                          forceClaims: SleepEpisodeForceClaimLedger,
@@ -6395,7 +6859,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             operationID: operation,
             reason: "forcedPowerSleep"
         )
-        log.notice("cycle \(operation, privacy: .public) forcedSleep DONE — attempted=\(result.attempted.count, privacy: .public) clean=\(result.success.count, privacy: .public) unconfirmed=\(result.failure.count, privacy: .public) recordedTargets=\(result.remountTargets.sorted(), privacy: .public) ejectElapsed=\(self.elapsedText(since: ejectStarted), privacy: .public)s totalElapsed=\(self.elapsedText(since: totalStarted), privacy: .public)s; sleep continues")
+        archiveSleepRemainder(result)
+        log.notice("cycle \(operation, privacy: .public) forcedSleep DONE — attempted=\(result.attempted.count, privacy: .public) skipped=\(result.skippedForSleep.count, privacy: .public) clean=\(result.success.count, privacy: .public) unconfirmed=\(result.failure.count, privacy: .public) recordedTargets=\(result.remountTargets.sorted(), privacy: .public) ejectElapsed=\(self.elapsedText(since: ejectStarted), privacy: .public)s totalElapsed=\(self.elapsedText(since: totalStarted), privacy: .public)s; sleep continues")
         // Forced sleep is non-cancelable here. Failure changes neither ACK nor any other policy.
         return true
     }
@@ -6434,7 +6899,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            if LibraryAppManagement.enabled {
+            if LibraryAppManagement.enabled && self.hasLibraryEjectTarget(automatic: true) {
                 LibraryAppHandler.quitLibraryApps()
             }
 
@@ -6483,6 +6948,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     // MARK: - Display Sleep (`pmset sleep = 0` 환경 보호용)
 
+    @objc private func screenSaverStarted(_ notification: Notification) {
+        guard ScreenSaverEject.allowsEject, !manualDiskCommands.isBusy else { return }
+        autoEjectStateLock.lock()
+        let generation = sleepEpisodeCoordinator.screenSaverDidStart()
+        autoEjectStateLock.unlock()
+        guard let generation else { return }
+        let deadline = Date().addingTimeInterval(5)
+        let task = startSleepEjectIfNeeded(reason: "screenSaver", trigger: .screenSaver(generation),
+                                           deadline: deadline)
+        guard !task.started, case let .screenSaver(previous) = task.trigger, previous != generation else { return }
+        // A rapid stop/start revoked the older worker's permission. Re-read the inventory
+        // once for this start, only while its original time window is still open.
+        task.group.notify(queue: .main) { [weak self] in
+            guard let self, deadline.timeIntervalSinceNow > 0, ScreenSaverEject.allowsEject,
+                  !self.manualDiskCommands.isBusy else { return }
+            self.autoEjectStateLock.lock()
+            let current = self.sleepEpisodeCoordinator.canSubmitScreenSaverEject(generation)
+            self.autoEjectStateLock.unlock()
+            guard current, self.currentSleepEjectTask() == nil else { return }
+            _ = self.startSleepEjectIfNeeded(reason: "screenSaver", trigger: .screenSaver(generation),
+                                             deadline: deadline)
+        }
+    }
+
+    @objc private func screenSaverStopped(_ notification: Notification) {
+        // Always finish an observed start, even if the setting changed in the meantime.
+        autoEjectStateLock.lock()
+        let resume = sleepEpisodeCoordinator.screenSaverDidStop()
+        autoEjectStateLock.unlock()
+        if resume { requestAutomaticRemount(trigger: "screenSaverStopped", source: .screenSaverStopped) }
+    }
+
+    private func authorizeScreenSaverSubmission(_ generation: UInt64, forced: Bool,
+                                               submission: () -> Void) -> SleepDAUnmountSubmissionAuthorization {
+        autoEjectStateLock.lock()
+        defer { autoEjectStateLock.unlock() }
+        guard !forced, ScreenSaverEject.allowsEject,
+              sleepEpisodeCoordinator.canSubmitScreenSaverEject(generation) else {
+            return .denied("screen saver ended or automatic eject is no longer enabled")
+        }
+        submission()
+        return .submitted
+    }
+
+    private func performScreenSaverEject(operation: String, generation: UInt64,
+                                         forceClaims: SleepEpisodeForceClaimLedger, deadline: Date) -> Bool {
+        autoEjectStateLock.lock()
+        let current = sleepEpisodeCoordinator.canSubmitScreenSaverEject(generation)
+        autoEjectStateLock.unlock()
+        guard current, ScreenSaverEject.allowsEject else { return true }
+        let result = ejectAllForSleep(operationID: operation, context: "screenSaver",
+                                      trigger: .screenSaver(generation), forceClaims: forceClaims, deadline: deadline)
+        recordAutomaticUnmountTargets(result.remountTargets, operationID: operation, reason: "screenSaver")
+        if !result.failure.isEmpty {
+            let names = result.failure.map { $0.0 }.joined(separator: ", ")
+            notify(title: String(localized: "Some drives didn't eject"),
+                   body: String(localized: "Keep \(names) connected until you confirm the eject."),
+                   archived: true, kind: .failure)
+        }
+        return result.failure.isEmpty
+    }
+
     /// 화면이 꺼질 때 자동 추출. system sleep 과 독립.
     ///
     /// **왜?** `pmset sleep = 0` (데스크탑/항상-켬) 사용자는 화면이 꺼져도 system 은 awake 상태.
@@ -6492,7 +7019,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// **트레이드오프**: 자리 잠깐 비우면 (디스플레이 sleep) 추출 → 돌아와서 (디스플레이 wake)
     /// 재마운트 사이클 빈번 발생 가능. 그래서 default = false, 명시적 opt-in.
     @objc private func screensDidSleep() {
-        log.notice("screensDidSleep notification received settings sleepEject=\(SleepEject.enabled, privacy: .public) displaySleepEject=\(DisplaySleepEject.enabled, privacy: .public) forceFallback=\(SettingsStore.forceFallbackEnabled, privacy: .public) libraryMgmt=\(LibraryAppManagement.enabled, privacy: .public) existingTargets=\(self.autoEjectedDisks.sorted(), privacy: .public)")
+        autoEjectStateLock.lock()
+        let displayGeneration = sleepEpisodeCoordinator.displayDidSleep()
+        autoEjectStateLock.unlock()
+        log.notice("screensDidSleep notification received settings sleepEject=\(SleepEject.enabled, privacy: .public) displaySleepEject=\(DisplaySleepEject.enabled, privacy: .public) lidForceEnabled=\(SettingsStore.lidForceEnabled, privacy: .public) libraryMgmt=\(LibraryAppManagement.enabled, privacy: .public) existingTargets=\(self.autoEjectedDisks.sorted(), privacy: .public)")
         guard DisplaySleepEject.enabled, !AutoEjectPause.isPaused else {
             log.info("EJECT(displaysleep) SKIPPED — DisplaySleepEject disabled")
             return
@@ -6512,9 +7042,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let task = startSleepEjectIfNeeded(reason: "displaySleep",
                                            trigger: .displaySleep)
         log.notice("cycle \(task.operationID, privacy: .public) screensDidSleep async eject \((task.started ? "started" : "joined"), privacy: .public)")
+        guard !task.started, case .screenSaver = task.trigger else { return }
+        // A stopped saver can no longer submit, and its idle-only inventory may have skipped
+        // a drive. Give an independently enabled display-off event its own fresh inventory.
+        autoEjectStateLock.lock()
+        let reserved = sleepEpisodeCoordinator.reserveDisplayRefresh(displayGeneration)
+        autoEjectStateLock.unlock()
+        guard reserved else { return }
+        task.group.notify(queue: .main) { [weak self] in
+            guard let self else { return }
+            self.autoEjectStateLock.lock()
+            let current = self.sleepEpisodeCoordinator.consumeDisplayRefresh(displayGeneration)
+            self.autoEjectStateLock.unlock()
+            guard current, DisplaySleepEject.enabled, !AutoEjectPause.isPaused,
+                  !self.manualDiskCommands.isBusy, self.currentSleepEjectTask() == nil,
+                  Self.externalDisplayStatus()?.active != true else { return }
+            _ = self.startSleepEjectIfNeeded(reason: "displaySleep", trigger: .displaySleep)
+        }
+    }
+
+    private func currentDisplaySleepGeneration() -> UInt64? {
+        autoEjectStateLock.lock()
+        defer { autoEjectStateLock.unlock() }
+        return sleepEpisodeCoordinator.currentDisplayGeneration
     }
 
     private func performDisplaySleepEject(operation: String,
+                                          displayGeneration: UInt64?,
                                           totalStarted: Date,
                                           forceClaims: SleepEpisodeForceClaimLedger,
                                           deadline: Date) -> Bool {
@@ -6522,6 +7076,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             log.info("cycle \(operation, privacy: .public) EJECT(displaysleep) SKIPPED — DisplaySleepEject disabled before execution")
             return true
         }
+        guard let displayGeneration, displayGeneration == currentDisplaySleepGeneration() else { return true }
         if Self.externalDisplayStatus()?.active == true { return true }
         // A pending remount covers only that disk. A second screen sleep may still have
         // mounted drives, even if it canceled the first wake's two-second remount timer.
@@ -6534,7 +7089,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         log.info("cycle \(operation, privacy: .public) EJECT(displaysleep) START")
 
         // Pending targets still own the previous app relaunch. Do not quit those apps twice.
-        if LibraryAppManagement.enabled && !hasPendingTargets {
+        if LibraryAppManagement.enabled && !hasPendingTargets && hasLibraryEjectTarget(automatic: true) {
             let quitStarted = Date()
             LibraryAppHandler.quitLibraryApps()
             log.info("cycle \(operation, privacy: .public) EJECT(displaysleep) library apps quit complete elapsed=\(self.elapsedText(since: quitStarted), privacy: .public)s")
@@ -6546,7 +7101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                                  context: "displaySleep",
                                  trigger: .displaySleep,
                                  forceClaims: forceClaims,
-                                 deadline: deadline)
+                                 deadline: deadline,
+                                 displayGeneration: displayGeneration)
         recordAutomaticUnmountTargets(r.remountTargets,
                                       operationID: operation,
                                       reason: "displaySleep")
@@ -6714,6 +7270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 work.token,
                 canceledDisks: canceled
             )
+            if !canceled.isEmpty && self.sleepEpisodeCoordinator.isLidClosed { self.saveClosedLidRecoveryLocked() }
             self.autoEjectStateLock.unlock()
 
             if let nextSchedule {
@@ -6980,7 +7537,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 log.info("notification skipped: success notifications disabled")
                 return
             }
-        case .failure:
+        case .failure, .sleepRemainder:
             guard SettingsStore.failureNotificationsEnabled else {
                 log.info("notification skipped: failure notifications disabled")
                 return
@@ -6992,6 +7549,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         content.title = title
         content.body = body
         var userInfo: [String: Any] = ["archived": archived]
+        if case .sleepRemainder = kind {
+            content.interruptionLevel = .passive
+            userInfo["listOnly"] = true
+        }
         userInfo.merge(extraUserInfo) { _, new in new }
         content.userInfo = userInfo
         if let categoryIdentifier { content.categoryIdentifier = categoryIdentifier }
@@ -7006,6 +7567,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler:
                                 @escaping (UNNotificationPresentationOptions) -> Void) {
+        if notification.request.content.userInfo["listOnly"] as? Bool == true {
+            completionHandler([.list])
+            return
+        }
         let archived = (notification.request.content.userInfo["archived"] as? Bool) ?? false
         // archived 만 .list (알림 센터 보관). sound 는 항상 제외 — 무음 정책.
         completionHandler(archived ? [.banner, .list] : [.banner])
@@ -7104,6 +7669,7 @@ private enum AppNotificationKind {
     case info
     case success
     case failure
+    case sleepRemainder
 }
 
 /// 추출 실패 알림의 "끄고 재시도" 액션 관련 식별자 + userInfo 키.
@@ -7196,6 +7762,8 @@ private struct SleepEjectBatchResult {
     let failure: [(String, String)]
     let remountTargets: Set<SleepRemountTarget>
     let manualAttemptID: EjectAndSleepAttemptID?
+    var usedForce = false
+    var skippedForSleep: [(name: String, reason: ManualDiskOutcome)] = []
 }
 
 /// Mutated only while the enclosing batch lock is held. A reference box avoids capturing and
@@ -7572,12 +8140,40 @@ private enum SettingsHotkeyPreset: String, CaseIterable {
     var keyCode: UInt16 { UInt16(kVK_ANSI_E) }
 }
 
+private extension LidEjectCue {
+    var label: String {
+        switch self {
+        case .normal: return String(localized: "Normal eject")
+        case .forced: return String(localized: "Force attempted")
+        case .remaining: return String(localized: "Still mounted")
+        case .failed: return String(localized: "Not confirmed")
+        }
+    }
+
+    var soundName: NSSound.Name {
+        switch self {
+        case .normal: return NSSound.Name("Tink")
+        case .forced: return NSSound.Name("Frog")
+        case .remaining: return NSSound.Name("Bottle")
+        case .failed: return NSSound.Name("Basso")
+        }
+    }
+
+    func play() {
+        // Use the current output and volume. Never change mute state or hold sleep for playback.
+        guard NSSound(named: soundName)?.play() == true else {
+            log.notice("Lid sound unavailable for result \(self.rawValue, privacy: .public)")
+            return
+        }
+    }
+}
+
 private enum SettingsStore {
     private enum Key {
         static let notificationsEnabled = "settings.notifications.enabled"
+        static let lidSounds = "settings.eject.lidSounds.enabled"
         static let successNotificationsEnabled = "settings.notifications.success.enabled"
         static let failureNotificationsEnabled = "settings.notifications.failure.enabled"
-        static let forceFallbackEnabled = "settings.eject.forceFallback.enabled"
         static let ejectHotkey = "settings.hotkey.eject"
         static let mountHotkey = "settings.hotkey.mount"
         static let ejectAndSleepHotkey = "settings.hotkey.ejectAndSleep"
@@ -7618,9 +8214,20 @@ private enum SettingsStore {
         set { UserDefaults.standard.set(newValue, forKey: Key.failureNotificationsEnabled) }
     }
 
-    static var forceFallbackEnabled: Bool {
-        get { bool(for: Key.forceFallbackEnabled, default: true) }
-        set { UserDefaults.standard.set(newValue, forKey: Key.forceFallbackEnabled) }
+    static var lidSoundsEnabled: Bool {
+        get { bool(for: Key.lidSounds, default: false) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.lidSounds) }
+    }
+
+    static var lidForceEnabled: Bool {
+        get { SleepEjectSettingsMigration.allowsLidForce(in: .standard) }
+        set { UserDefaults.standard.set(newValue, forKey: SleepEjectSettingsMigration.lidForceKey) }
+    }
+
+    /// Only controls the visibility and authorization of the explicit recovery action.
+    static var manualForceEnabled: Bool {
+        get { bool(for: SleepEjectSettingsMigration.manualForceKey, default: true) }
+        set { UserDefaults.standard.set(newValue, forKey: SleepEjectSettingsMigration.manualForceKey) }
     }
 
     /// 메뉴바 아이콘 우클릭(또는 ctrl+좌클릭) 시 자동 제외·사용 중인 디스크를 건너뛴다. 기본값은 ON.
@@ -7745,6 +8352,10 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
     private var loginToggle: NSButton!
     private var sleepToggle: NSButton!
     private var lidCloseToggle: NSButton!
+    private var lidForceToggle: NSButton!
+    private var lidSoundsToggle: NSButton!
+    private let lidSoundPreviews = NSStackView()
+    private var screenSaverToggle: NSButton!
     private var forcedSleepToggle: NSButton!
     private var displaySleepToggle: NSButton!
     private var libraryAppToggle: NSButton!
@@ -7757,7 +8368,7 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
     private var failureNotificationsToggle: NSButton!
     private var notificationPermissionHint: NSTextField!
     private var notificationSettingsButton: NSButton!
-    private var forceFallbackToggle: NSButton!
+    private var manualForceToggle: NSButton!
     private var rightClickEjectToggle: NSButton!
     private var crashReportingToggle: NSButton!
     private var automaticUpdatesToggle: NSButton!
@@ -8014,20 +8625,34 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
     private func makeDiskPane() -> NSView {
         sleepToggle = checkbox(title: String(localized: "Eject on system sleep"), action: #selector(toggleSleepEject(_:)))
         lidCloseToggle = checkbox(title: String(localized: "Eject on lid close"), action: #selector(toggleLidCloseEject(_:)))
+        lidSoundsToggle = checkbox(title: String(localized: "Play eject sounds on lid close"), action: #selector(toggleLidSounds(_:)))
+        lidSoundPreviews.orientation = .horizontal
+        lidSoundPreviews.spacing = UI.compactSpacing
+        for cue in LidEjectCue.allCases {
+            let button = NSButton(title: cue.label, target: self, action: #selector(previewLidSound(_:)))
+            button.tag = cue.rawValue
+            button.controlSize = .small
+            button.imagePosition = .imageLeading
+            button.image = NSImage(systemSymbolName: "speaker.wave.1", accessibilityDescription: nil)
+            button.toolTip = String(localized: "Preview the sound for \(cue.label)")
+            button.setAccessibilityLabel(button.toolTip)
+            lidSoundPreviews.addArrangedSubview(button)
+        }
+        lidForceToggle = checkbox(title: String(localized: "Allow force eject on lid close"), action: #selector(toggleLidForce(_:)))
+        screenSaverToggle = checkbox(title: String(localized: "Eject when the screen saver starts"), action: #selector(toggleScreenSaverEject(_:)))
         forcedSleepToggle = checkbox(title: String(localized: "Eject on forced sleep (experimental)"), action: #selector(toggleForcedSleepEject(_:)))
         displaySleepToggle = checkbox(title: String(localized: "Eject on display sleep (experimental)"), action: #selector(toggleDisplaySleepEject(_:)))
         libraryAppToggle = checkbox(title: String(localized: "Quit Music/Photos before sleep"), action: #selector(toggleLibraryAppManagement(_:)))
-        forceFallbackToggle = checkbox(title: String(localized: "Allow Force Unmount"), action: #selector(toggleForceFallback(_:)))
+        manualForceToggle = checkbox(title: String(localized: "Offer force eject after a failed manual eject"), action: #selector(toggleManualForce(_:)))
         rightClickEjectToggle = checkbox(title: String(localized: "Right-click the menu bar icon to eject idle drives"),
                                          action: #selector(toggleRightClickEject(_:)))
 
         sleepToggle.toolTip = String(localized: "This option tries a whole-disk normal eject whenever macOS enters system sleep. Lid close and the forced-sleep experiment are controlled separately.")
-        lidCloseToggle.toolTip = String(localized: "Eject all external drives the moment you close the lid.")
+        lidCloseToggle.toolTip = String(localized: "Try to eject eligible drives on lid close. Keep them mounted while using an external display.")
         configureSection(advancedDiskOptions, views: [
             settingRow(forcedSleepToggle, description: String(localized: "When enabled, this best-effort option applies to every forced sleep confirmed by IOKit. DiskOUT briefly holds sleep and requests one normal eject only for physical disks confirmed idle. Active or uncertain disks are left untouched. It never force-unmounts or retries; sleep continues when the short limit is reached.")),
-            settingRow(displaySleepToggle, description: String(localized: "Also eject when only the display goes to sleep — for Macs set to never sleep.")),
             settingRow(libraryAppToggle, description: String(localized: "Auto-quit Music and Photos before sleep, relaunch on wake. Useful when libraries are on external drives.")),
-            settingRow(forceFallbackToggle, description: String(localized: "When a drive is busy or does not respond within 2 seconds, allow one force attempt for individual eject, Eject and Sleep, and lid close. Eject All and menu bar right-click never force eject.")),
+            settingRow(manualForceToggle, description: String(localized: "If a drive is busy, you can choose to force eject it during individual eject or Eject and Sleep. Eject All and right-click never force eject.")),
             settingRow(rightClickEjectToggle, description: String(localized: "Right-click skips drives in use and those excluded from auto-eject. Turn this off to open the menu on right-click.")),
         ])
         advancedDiskOptions.isHidden = true
@@ -8039,6 +8664,10 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
         configureSection(excludedDiskRows, views: [])
         return pane([
             sectionTitle(String(localized: "Automatic Ejection")), sleepToggle, lidCloseToggle,
+            indented(settingRow(lidForceToggle, description: String(localized: "Try a normal eject first. If the disk is busy or does not respond in 2 seconds, try force once. This can interrupt a copy and damage files."), nested: true)),
+            indented(lidSoundsToggle), lidSoundPreviews,
+            settingRow(screenSaverToggle, description: String(localized: "Only idle drives are ejected. Screen lock alone does not trigger an eject.")),
+            settingRow(displaySleepToggle, description: String(localized: "Also eject when only the display goes to sleep — for Macs set to never sleep.")),
             sectionTitle(String(localized: "Auto-Eject Excluded Disks")), excludedDiskRows,
             sectionTitle(String(localized: "Hotkeys")), makeHotkeyGrid(),
             advanced, advancedDiskOptions,
@@ -8117,7 +8746,7 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
                                               action: #selector(openNotificationSettings))
         notificationSettingsButton.bezelStyle = .rounded
 
-        let hint = String(localized: "Notifications are silent by design — no sound. Look for the menu bar icon for results.")
+        let hint = String(localized: "Notifications are silent. You can turn on lid-close sounds in Disks.")
         notificationsToggle.toolTip = hint
         notificationsToggle.setAccessibilityHelp(hint)
         notificationPermissionHint.isHidden = true
@@ -8306,11 +8935,11 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
 
     /// 체크박스 + 아래 보조 설명(11pt secondary) 한 묶음.
     /// 설명은 체크박스 *텍스트* 시작선에 맞춰 들여쓰기 — 시스템 설정과 같은 문법.
-    private func settingRow(_ checkbox: NSButton, description: String) -> NSView {
+    private func settingRow(_ checkbox: NSButton, description: String, nested: Bool = false) -> NSView {
         let desc = NSTextField(wrappingLabelWithString: description)
         desc.font = .systemFont(ofSize: UI.captionSize)
         desc.textColor = .secondaryLabelColor
-        desc.preferredMaxLayoutWidth = Self.paneWidth - UI.windowPadding * 2 - Self.checkboxTextIndent
+        desc.preferredMaxLayoutWidth = Self.paneWidth - UI.windowPadding * 2 - Self.checkboxTextIndent * (nested ? 2 : 1)
 
         let stack = NSStackView(views: [checkbox, indented(desc)])
         stack.orientation = .vertical
@@ -8417,6 +9046,11 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
             : (loginStatus == .enabled ? .on : .off)
         sleepToggle.state = SleepEject.enabled ? .on : .off
         lidCloseToggle.state = LidCloseEject.enabled ? .on : .off
+        lidForceToggle.state = SettingsStore.lidForceEnabled ? .on : .off
+        lidSoundsToggle.state = SettingsStore.lidSoundsEnabled ? .on : .off
+        refreshLidSoundControls()
+        lidForceToggle.isEnabled = LidCloseEject.enabled
+        screenSaverToggle.state = ScreenSaverEject.enabled ? .on : .off
         forcedSleepToggle.state = ForcedSleepEject.enabled ? .on : .off
         displaySleepToggle.state = DisplaySleepEject.enabled ? .on : .off
         libraryAppToggle.state = LibraryAppManagement.enabled ? .on : .off
@@ -8424,7 +9058,7 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
         notificationsToggle.state = SettingsStore.notificationsEnabled ? .on : .off
         successNotificationsToggle.state = SettingsStore.successNotificationsEnabled ? .on : .off
         failureNotificationsToggle.state = SettingsStore.failureNotificationsEnabled ? .on : .off
-        forceFallbackToggle.state = SettingsStore.forceFallbackEnabled ? .on : .off
+        manualForceToggle.state = SettingsStore.manualForceEnabled ? .on : .off
         rightClickEjectToggle.state = SettingsStore.rightClickEjectEnabled ? .on : .off
         crashReportingToggle.state = SettingsStore.crashReportingEnabled ? .on : .off
         selectHotkey(SettingsStore.ejectHotkey, in: ejectHotkeyPopup)
@@ -8533,6 +9167,32 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
 
     @objc private func toggleLidCloseEject(_ sender: NSButton) {
         LidCloseEject.enabled = sender.state == .on
+        lidForceToggle.isEnabled = LidCloseEject.enabled
+        refreshLidSoundControls()
+        resizeIfSelected(.disks)
+    }
+
+    private func refreshLidSoundControls() {
+        lidSoundsToggle.isEnabled = LidCloseEject.enabled
+        lidSoundPreviews.isHidden = !LidCloseEject.enabled || !SettingsStore.lidSoundsEnabled
+    }
+
+    @objc private func toggleLidSounds(_ sender: NSButton) {
+        SettingsStore.lidSoundsEnabled = sender.state == .on
+        refreshLidSoundControls()
+        resizeIfSelected(.disks)
+    }
+
+    @objc private func previewLidSound(_ sender: NSButton) {
+        LidEjectCue(rawValue: sender.tag)?.play()
+    }
+
+    @objc private func toggleLidForce(_ sender: NSButton) {
+        SettingsStore.lidForceEnabled = sender.state == .on
+    }
+
+    @objc private func toggleScreenSaverEject(_ sender: NSButton) {
+        ScreenSaverEject.enabled = sender.state == .on
     }
 
     @objc private func toggleForcedSleepEject(_ sender: NSButton) {
@@ -8564,8 +9224,8 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
         SettingsStore.failureNotificationsEnabled = sender.state == .on
     }
 
-    @objc private func toggleForceFallback(_ sender: NSButton) {
-        SettingsStore.forceFallbackEnabled = sender.state == .on
+    @objc private func toggleManualForce(_ sender: NSButton) {
+        SettingsStore.manualForceEnabled = sender.state == .on
     }
 
     @objc private func toggleRightClickEject(_ sender: NSButton) {
@@ -9309,6 +9969,23 @@ private enum LsofInspector {
             return ([title] + paths).joined(separator: "\n")
         }
         return ([heading] + groups).joined(separator: "\n\n")
+    }
+
+    /// An external drive can host a mounted Photos image outside its own directory.
+    /// Limit the whole lookup, including sibling volumes, before offering manual recovery.
+    static func blockersForRecovery(_ paths: [String]) -> [BlockingProcess] {
+        guard !paths.isEmpty else { return [] }
+        let deadline = Date().addingTimeInterval(3)
+        let images = DiskImages.inventory()
+        let nested = paths.flatMap { path in (images?.attached(to: path) ?? []).flatMap { $0.mounts.keys } }
+        var result: [BlockingProcess] = []
+        var visited = Set<String>()
+        for path in paths + nested where visited.insert(path).inserted {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            result.append(contentsOf: inspectFiles(volumePath: path, timeout: remaining).processes)
+        }
+        return result
     }
 
     static func inspect(volumePath: String) -> (processes: [BlockingProcess], diagnostic: String) {
@@ -10247,6 +10924,42 @@ private final class DAInventory {
         log.notice("DAInventory: started")
     }
 
+    // Accessed only on the DA queue. Early mounted-only queries may set ready before
+    // the appeared callbacks for unmounted disks have completed.
+    private var initialScanComplete = false
+    private var afterInitialScan: (() -> Void)?
+
+    func recoverClosedLidTargets(_ record: ClosedLidRemountRecord,
+                                 completion: @escaping (Set<SleepRemountTarget>) -> Void) {
+        queue.async { [weak self] in
+            guard let self, self.session != nil else { completion([]); return }
+            let scan = { [weak self] in
+                guard let self, let mounted = self.currentMountedDiskInfosOnQueue(), !mounted.isEmpty else {
+                    completion([])
+                    return
+                }
+                let mountedDisks = Set(mounted.values.map(\.wholeDiskBSD))
+                self.lock.lock()
+                let snapshot = self.disks
+                self.lock.unlock()
+                let external = Self.externalGroups(in: snapshot)
+                var result = Set<SleepRemountTarget>()
+                for saved in record.connections {
+                    let bsd = saved.wholeDiskBSD
+                    guard let group = external[bsd], group.allSatisfy({ $0.mountPath == nil }),
+                          let generation = self.physicalGenerations[bsd],
+                          self.physicalRegistryEntryIDs[bsd] == saved.mediaRegistryEntryID,
+                          self.currentIOMediaRegistryEntryID(bsd: bsd) == saved.mediaRegistryEntryID else { continue }
+                    let target = SleepRemountTarget(wholeDiskBSD: bsd, physicalGeneration: generation,
+                                                    mediaRegistryEntryID: saved.mediaRegistryEntryID)
+                    if record.matches(target, mountedWholeDisks: mountedDisks) { result.insert(target) }
+                }
+                completion(result)
+            }
+            if self.initialScanComplete { scan() } else { self.afterInitialScan = scan }
+        }
+    }
+
     private func markReady() {
         lock.lock()
         let count = disks.count
@@ -10254,6 +10967,10 @@ private final class DAInventory {
         ready = true
         lock.unlock()
         log.notice("DAInventory: ready disks=\(count, privacy: .public) mounted=\(mounted, privacy: .public)")
+        initialScanComplete = true
+        let pending = afterInitialScan
+        afterInitialScan = nil
+        pending?()
     }
 
     private func handleAppearedOrChanged(disk: DADisk, kind: String) {
@@ -10909,20 +11626,38 @@ private final class DAInventory {
     }
 
     func confirmedUnmounted(_ targets: Set<SleepRemountTarget>) -> Bool {
+        verifyUnmounted(targets).status == .clear
+    }
+
+    func verifyUnmounted(_ targets: Set<SleepRemountTarget>, forLidCue: Bool = false)
+        -> (status: LidUnmountVerification, revision: UInt64) {
         queue.sync {
-            guard pendingWakeMounts.isEmpty, let current = currentMountedDiskInfosOnQueue(),
-                  !current.isEmpty else { return false }
-            // A new drive may have appeared after the user's command. Stop here without
-            // extending that command's authorization to the new physical device.
-            for group in Self.externalGroups(in: current).values {
-                if group.contains(where: { $0.mountedVolume?.isEjectTarget == true }) { return false }
-            }
-            return targets.allSatisfy { target in
-                physicalGenerations[target.wholeDiskBSD] == target.physicalGeneration
-                    && currentIOMediaRegistryEntryID(bsd: target.wholeDiskBSD) == target.mediaRegistryEntryID
-                    && !current.values.contains { $0.wholeDiskBSD == target.wholeDiskBSD && $0.mountPath != nil }
+            let status = verifyUnmountedOnQueue(targets, forLidCue: forLidCue)
+            lock.lock()
+            defer { lock.unlock() }
+            return (status, inventoryRevision)
+        }
+    }
+
+    private func verifyUnmountedOnQueue(_ targets: Set<SleepRemountTarget>,
+                                        forLidCue: Bool) -> LidUnmountVerification {
+        if forLidCue, !pendingSleepUnmounts.isEmpty { return .unknown }
+        guard pendingWakeMounts.isEmpty, let current = currentMountedDiskInfosOnQueue(),
+              !current.isEmpty else { return .unknown }
+        // A new drive may have appeared after the user's command. Stop here without
+        // extending that command's authorization to the new physical device.
+        for group in Self.externalGroups(in: current).values {
+            // An attached external helper volume can still be disconnected with the cable.
+            if group.contains(where: { forLidCue ? $0.mountPath != nil : $0.mountedVolume?.isEjectTarget == true }) {
+                return .remaining
             }
         }
+        let confirmed = targets.allSatisfy { target in
+            physicalGenerations[target.wholeDiskBSD] == target.physicalGeneration
+                && currentIOMediaRegistryEntryID(bsd: target.wholeDiskBSD) == target.mediaRegistryEntryID
+                && !current.values.contains { $0.wholeDiskBSD == target.wholeDiskBSD && $0.mountPath != nil }
+        }
+        return confirmed ? .clear : .unknown
     }
 
     /// Wake remount 전용 whole-disk mount 제출. callback wait는 caller가 submit gate를 푼 뒤
