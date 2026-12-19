@@ -6,13 +6,11 @@
 
 [한국어](README.md) · [English](README.en.md) · **日本語** · [简体中文](README.zh-Hans.md)
 
-## 「ディスクの不正な取り出し」を、もう見ない。
+## 「ディスクの不正な取り出し」の警告を防ぎます。
+
+MacBookを閉じたときやMacがスリープする前に、外付けドライブを自動で取り出します。メニューバーのかわいいキャラクターが、ドライブの台数や使用状況をお知らせします。
 
 <img src="DiskOUT-warning-en.png" width="620" alt="macOSのディスクの不正な取り出し警告が4件重なった英語の通知画面">
-
-**DiskOUTは通知を隠すアプリではありません。**
-
-蓋を閉じるときや設定したアイドルスリープの前に外付けドライブの正常な取り出しを試み、警告が出る状況を防ぎます。
 
 [![Download Latest](https://img.shields.io/github/v/release/yooongZa/DiskOUT?style=for-the-badge&label=Download&color=007AFF&logo=apple)](https://github.com/yooongZa/DiskOUT/releases/latest)
 

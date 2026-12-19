@@ -6,13 +6,11 @@
 
 [한국어](README.md) · [English](README.en.md) · [日本語](README.ja.md) · **简体中文**
 
-## 别再看到“磁盘没有正常推出”。
+## 告别“磁盘未正确推出”的提醒。
+
+合上 MacBook 或 Mac 即将进入睡眠状态时，DiskOUT 会自动推出外置磁盘。菜单栏里的可爱小角色会告诉你连接了几块磁盘、磁盘是否正在读写。
 
 <img src="DiskOUT-warning-en.png" width="620" alt="四条macOS磁盘没有正常推出警告叠放在一起的英文通知画面">
-
-**DiskOUT 并不会隐藏系统通知。**
-
-它会在合盖或已设置的空闲睡眠前尝试正常推出外置磁盘，从源头避免触发这条警告。
 
 [![Download Latest](https://img.shields.io/github/v/release/yooongZa/DiskOUT?style=for-the-badge&label=Download&color=007AFF&logo=apple)](https://github.com/yooongZa/DiskOUT/releases/latest)
 
