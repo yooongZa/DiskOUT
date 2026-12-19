@@ -8,7 +8,7 @@
 <!-- 키워드 전략: "disk not ejected properly" 정면 매치는 Ejectify(전용 도메인)가 선점.
      타이틀은 덜 경쟁적인 차별화 각도("auto-eject on sleep")를 1순위로, 분노 키워드는 2순위로 둔다. -->
 <title>DiskOUT — Automatically eject external drives before sleep</title>
-<meta name="description" content="DiskOUT helps prevent drive warnings by automatically ejecting external drives when you close your MacBook or before your Mac sleeps. A menu bar character shows the drive count and activity.">
+<meta name="description" content="DiskOUT automatically ejects external drives when you close your MacBook or before your Mac goes to sleep. A friendly menu bar character shows how many drives are connected and when they’re busy.">
 <meta name="keywords" content="auto eject external drive mac sleep, eject external drive on lid close mac, disk not ejected properly fix, safely eject usb on sleep mac, free Jettison alternative, mac menu bar eject, remount drive on wake">
 <link rel="canonical" href="https://yooongza.github.io/DiskOUT/">
 <meta name="robots" content="index, follow">
@@ -16,7 +16,7 @@
 <!-- ===== Open Graph ===== -->
 <meta property="og:type" content="website">
 <meta property="og:title" content="DiskOUT — Prevent &quot;Disk Not Ejected Properly&quot; warnings">
-<meta property="og:description" content="DiskOUT helps prevent drive warnings by automatically ejecting external drives when you close your MacBook or before your Mac sleeps. A menu bar character shows the drive count and activity.">
+<meta property="og:description" content="DiskOUT automatically ejects external drives when you close your MacBook or before your Mac goes to sleep. A friendly menu bar character shows how many drives are connected and when they’re busy.">
 <meta property="og:url" content="https://yooongza.github.io/DiskOUT/">
 <meta property="og:image" content="https://yooongza.github.io/DiskOUT/social-preview.png">
 <meta property="og:image:width" content="1280">
@@ -26,7 +26,7 @@
 <!-- ===== Twitter Card ===== -->
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="DiskOUT — Stop &quot;Disk Not Ejected Properly&quot; on Mac">
-<meta name="twitter:description" content="DiskOUT helps prevent drive warnings by automatically ejecting external drives when you close your MacBook or before your Mac sleeps. A menu bar character shows the drive count and activity.">
+<meta name="twitter:description" content="DiskOUT automatically ejects external drives when you close your MacBook or before your Mac goes to sleep. A friendly menu bar character shows how many drives are connected and when they’re busy.">
 <meta name="twitter:image" content="https://yooongza.github.io/DiskOUT/social-preview.png">
 
 <!-- ===== Structured data: SoftwareApplication ===== -->
@@ -37,7 +37,7 @@
   "name": "DiskOUT",
   "applicationCategory": "UtilitiesApplication",
   "operatingSystem": "macOS 13 Ventura or later, Apple Silicon",
-  "description": "DiskOUT helps prevent drive warnings by automatically ejecting external drives when you close your MacBook or before your Mac sleeps. A menu bar character shows the drive count and activity.",
+  "description": "DiskOUT automatically ejects external drives when you close your MacBook or before your Mac goes to sleep. A friendly menu bar character shows how many drives are connected and when they’re busy.",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "downloadUrl": "https://github.com/yooongZa/DiskOUT/releases/latest",
   "softwareVersion": "0.4.11",
@@ -151,7 +151,13 @@
     .language-picker { top: 16px; right: 16px; }
   }
   @media (max-width: 390px) { table.cmp th, table.cmp td { padding-inline: 4px; overflow-wrap: anywhere; } }
-  @media(max-width:620px){html:lang(ko) header .wrap { padding-inline: 0; }}
+  @media(max-width:620px){header .wrap { padding-inline: 0; }}
+  header h1 { text-wrap: balance; }
+  html:is(:lang(ja),:lang(zh-Hans)) header h1 { font-size: clamp(18px, 6.1vw, 42px); line-height: 1.28; }
+  @media(max-width:620px){
+    html:lang(en) header h1 { font-size: clamp(25px,7.5vw,38px); line-height: 1.14; }
+    header .tagline { font-size: 16px; }
+  }
   html:lang(ko) header h1 { font-size: clamp(19px, 5.65vw, 45px); line-height: 1.27; word-break: keep-all; }
   html:lang(ko) header .tagline { word-break: keep-all; font-size: clamp(16px, 3.6vw, 20px); }
 </style>
@@ -172,7 +178,7 @@
   <div class="wrap">
     <img src="https://raw.githubusercontent.com/yooongZa/DiskOUT/main/DiskOUT-eject-transparent.png" alt="DiskOUT app icon" data-i18n-alt="appIconAlt">
     <h1 data-i18n-html="heroTitle">Help prevent “Disk Not Ejected Properly” warnings.</h1>
-    <p class="tagline" data-i18n="tagline">DiskOUT helps prevent drive warnings by automatically ejecting external drives when you close your MacBook or before your Mac sleeps. A menu bar character shows the drive count and activity.</p>
+    <p class="tagline" data-i18n="tagline">DiskOUT automatically ejects external drives when you close your MacBook or before your Mac goes to sleep. A friendly menu bar character shows how many drives are connected and when they’re busy.</p>
 
     <div class="notif">
       <span class="x">&#10005;</span>
