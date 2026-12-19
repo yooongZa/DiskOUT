@@ -8,11 +8,9 @@
 
 ## Stop seeing “Disk Not Ejected Properly.”
 
+DiskOUT helps prevent drive warnings by automatically ejecting external drives when you close your MacBook or before your Mac sleeps. A menu bar character shows the drive count and activity.
+
 <img src="DiskOUT-warning-en.png" width="620" alt="Four stacked macOS Disk Not Ejected Properly notifications">
-
-**DiskOUT does not hide the notification.**
-
-It attempts a clean eject when the lid closes or before configured idle sleep, preventing the warning at its source.
 
 [![Download Latest](https://img.shields.io/github/v/release/yooongZa/DiskOUT?style=for-the-badge&label=Download&color=007AFF&logo=apple)](https://github.com/yooongZa/DiskOUT/releases/latest)
 

@@ -8,11 +8,9 @@
 
 ## “디스크가 제대로 추출되지 않음”, 이제 그만.
 
+MacBook을 덮거나 Mac이 잠들기 전에 외장 드라이브를 자동으로 추출해 경고를 예방합니다. 메뉴바의 귀여운 캐릭터가 드라이브 개수와 사용 상태를 보여 줍니다.
+
 <img src="DiskOUT-warning-ko.png" width="620" alt="디스크가 제대로 추출되지 않음 경고가 네 번 쌓인 macOS 한국어 알림 화면">
-
-**DiskOUT은 경고를 숨기는 앱이 아닙니다.**
-
-덮개를 닫거나 설정한 유휴 잠자기 전에 외장 디스크의 정상 추출을 시도해, 경고가 뜰 상황을 예방합니다.
 
 [![Download Latest](https://img.shields.io/github/v/release/yooongZa/DiskOUT?style=for-the-badge&label=Download&color=007AFF&logo=apple)](https://github.com/yooongZa/DiskOUT/releases/latest)
 
