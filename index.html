@@ -7,16 +7,16 @@
 <!-- ===== Primary SEO ===== -->
 <!-- 키워드 전략: "disk not ejected properly" 정면 매치는 Ejectify(전용 도메인)가 선점.
      타이틀은 덜 경쟁적인 차별화 각도("auto-eject on sleep")를 1순위로, 분노 키워드는 2순위로 둔다. -->
-<title>DiskOUT — Auto-eject drives on sleep, no "Disk Not Ejected Properly"</title>
-<meta name="description" content="DiskOUT auto-ejects every external drive the moment your Mac sleeps and remounts them on wake — so you never see the &quot;Disk Not Ejected Properly&quot; warning. Free, notarized, Apple Silicon, 4 languages.">
+<title>DiskOUT — Automatically eject external drives before sleep</title>
+<meta name="description" content="DiskOUT helps prevent drive warnings by automatically ejecting external drives when you close your MacBook or before your Mac sleeps. A menu bar character shows the drive count and activity.">
 <meta name="keywords" content="auto eject external drive mac sleep, eject external drive on lid close mac, disk not ejected properly fix, safely eject usb on sleep mac, free Jettison alternative, mac menu bar eject, remount drive on wake">
 <link rel="canonical" href="https://yooongza.github.io/DiskOUT/">
 <meta name="robots" content="index, follow">
 
 <!-- ===== Open Graph ===== -->
 <meta property="og:type" content="website">
-<meta property="og:title" content="DiskOUT — Never see &quot;Disk Not Ejected Properly&quot; again">
-<meta property="og:description" content="Close the lid. Every external drive ejects safely. Open it, they remount. Free macOS menu bar app, Apple-notarized.">
+<meta property="og:title" content="DiskOUT — Prevent &quot;Disk Not Ejected Properly&quot; warnings">
+<meta property="og:description" content="DiskOUT helps prevent drive warnings by automatically ejecting external drives when you close your MacBook or before your Mac sleeps. A menu bar character shows the drive count and activity.">
 <meta property="og:url" content="https://yooongza.github.io/DiskOUT/">
 <meta property="og:image" content="https://yooongza.github.io/DiskOUT/social-preview.png">
 <meta property="og:image:width" content="1280">
@@ -26,7 +26,7 @@
 <!-- ===== Twitter Card ===== -->
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="DiskOUT — Stop &quot;Disk Not Ejected Properly&quot; on Mac">
-<meta name="twitter:description" content="Close the lid. Every external drive ejects safely. Free, notarized, Apple Silicon native.">
+<meta name="twitter:description" content="DiskOUT helps prevent drive warnings by automatically ejecting external drives when you close your MacBook or before your Mac sleeps. A menu bar character shows the drive count and activity.">
 <meta name="twitter:image" content="https://yooongza.github.io/DiskOUT/social-preview.png">
 
 <!-- ===== Structured data: SoftwareApplication ===== -->
@@ -37,7 +37,7 @@
   "name": "DiskOUT",
   "applicationCategory": "UtilitiesApplication",
   "operatingSystem": "macOS 13 Ventura or later, Apple Silicon",
-  "description": "Free macOS menu bar app that safely ejects external drives when the Mac sleeps and remounts them on wake, eliminating the \"Disk Not Ejected Properly\" warning.",
+  "description": "DiskOUT helps prevent drive warnings by automatically ejecting external drives when you close your MacBook or before your Mac sleeps. A menu bar character shows the drive count and activity.",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "downloadUrl": "https://github.com/yooongZa/DiskOUT/releases/latest",
   "softwareVersion": "0.4.11",
@@ -54,7 +54,7 @@
     {
       "@type": "Question",
       "name": "How do I stop the \"Disk Not Ejected Properly\" warning on Mac?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Install DiskOUT. It safely ejects every connected external drive the moment your Mac goes to sleep (or you close the lid) and remounts them when you wake it. Because it unmounts cleanly before sleep, macOS never fires the \"Disk Not Ejected Properly\" notification." }
+      "acceptedAnswer": { "@type": "Answer", "text": "Enable automatic ejection before sleep in DiskOUT. Wait for ejection to finish before unplugging your drive." }
     },
     {
       "@type": "Question",
@@ -150,6 +150,10 @@
     header { padding-top: 80px; }
     .language-picker { top: 16px; right: 16px; }
   }
+  @media (max-width: 390px) { table.cmp th, table.cmp td { padding-inline: 4px; overflow-wrap: anywhere; } }
+  @media(max-width:620px){html:lang(ko) header .wrap { padding-inline: 0; }}
+  html:lang(ko) header h1 { font-size: clamp(19px, 5.65vw, 45px); line-height: 1.27; word-break: keep-all; }
+  html:lang(ko) header .tagline { word-break: keep-all; font-size: clamp(16px, 3.6vw, 20px); }
 </style>
 <script defer src="https://stats.lazinessisthemotherof.dev/github-analytics.js?v=3"></script>
 </head>
@@ -167,12 +171,12 @@
   </div>
   <div class="wrap">
     <img src="https://raw.githubusercontent.com/yooongZa/DiskOUT/main/DiskOUT-eject-transparent.png" alt="DiskOUT app icon" data-i18n-alt="appIconAlt">
-    <h1 data-i18n-html="heroTitle">You do nothing.<br>The disk ejects. Perfectly.</h1>
-    <p class="tagline" data-i18n="tagline">Mac is perfect — except for that one notification. DiskOUT makes it go away, for free.</p>
+    <h1 data-i18n-html="heroTitle">Help prevent “Disk Not Ejected Properly” warnings.</h1>
+    <p class="tagline" data-i18n="tagline">DiskOUT helps prevent drive warnings by automatically ejecting external drives when you close your MacBook or before your Mac sleeps. A menu bar character shows the drive count and activity.</p>
 
     <div class="notif">
       <span class="x">&#10005;</span>
-      <span data-i18n-html="notification"><s>"Disk Not Ejected Properly"</s><br><small>You'll never see this again.</small></span>
+      <span data-i18n-html="notification"><s>"Disk Not Ejected Properly"</s><br><small>Eject automatically before sleep.</small></span>
     </div>
 
     <a class="cta" href="https://github.com/yooongZa/DiskOUT/releases/latest" data-i18n="downloadMac">Download for Mac →</a>
@@ -185,12 +189,12 @@
 <section>
   <div class="wrap">
     <h2 data-i18n="howTitle">How it works</h2>
-    <div class="step"><h3 data-i18n-html="step1Title"><span class="n">1.</span> Close your lid — everything ejects safely.</h3>
-      <p data-i18n="step1Body">Close → eject. Open → remount. Sleep → eject. Wake → remount. You don't lift a finger.</p></div>
+    <div class="step"><h3 data-i18n-html="step1Title"><span class="n">1.</span> Close the lid to eject external drives.</h3>
+      <p data-i18n="step1Body">DiskOUT skips Time Machine and excluded drives, then remounts drives it ejected if they are still connected on wake.</p></div>
     <div class="step"><h3 data-i18n-html="step2Title"><span class="n">2.</span> Eject 10 drives at once.</h3>
-      <p data-i18n="step2Body">One shortcut, or one right-click on the menu bar icon — all of them, gone.</p></div>
-    <div class="step"><h3 data-i18n-html="step3Title"><span class="n">3.</span> See your drive count at a glance.</h3>
-      <p data-i18n="step3Body">The menu bar shows how many externals are connected, as a live number.</p></div>
+      <p data-i18n="step2Body">Right-click the menu bar icon to eject idle drives together.</p></div>
+    <div class="step"><h3 data-i18n-html="step3Title"><span class="n">3.</span> Check your drives in the menu bar.</h3>
+      <p data-i18n="step3Body">The character changes with the number of mounted drives and moves during disk activity. A blue dot indicates reads or writes.</p></div>
   </div>
 </section>
 
@@ -253,7 +257,7 @@
   <div class="wrap">
     <h2 data-i18n="faqTitle">FAQ</h2>
     <details open><summary data-i18n="faq1Q">How do I stop "Disk Not Ejected Properly" on Mac?</summary>
-      <p data-i18n="faq1A">Install DiskOUT. It cleanly ejects every external drive the moment your Mac sleeps and remounts them on wake — so the warning never fires.</p></details>
+      <p data-i18n="faq1A">Enable automatic ejection before sleep in DiskOUT. Wait for ejection to finish before unplugging your drive.</p></details>
     <details><summary data-i18n="faq2Q">Is it really free?</summary>
       <p data-i18n="faq2A">Yes. Free download from GitHub Releases, no account needed.</p></details>
     <details><summary data-i18n="faq3Q">Can I lose data?</summary>
