@@ -5,6 +5,7 @@ final class StatusCharacterFrameStore {
     static let frameCount = 6
 
     let christmasArtwork: ChristmasArtworkStore
+    let monthlyArtwork: MonthlyArtworkStore
     let halloweenArtwork: HalloweenArtworkStore
     let basicArtwork: BasicArtworkStore
 
@@ -14,6 +15,7 @@ final class StatusCharacterFrameStore {
 
     init(bundle: Bundle = .main) {
         christmasArtwork = bundle == .main ? .shared : ChristmasArtworkStore(bundle: bundle)
+        monthlyArtwork = bundle == .main ? .shared : MonthlyArtworkStore(bundle: bundle)
         halloweenArtwork = HalloweenArtworkStore(bundle: bundle)
         basicArtwork = BasicArtworkStore(bundle: bundle)
         for count in 0...Self.maximumCharacterCount {
@@ -100,6 +102,7 @@ final class StatusCharacterAnimator {
             guard animated, frameStore.halloweenArtwork.hasArtwork(for: character) else { return false }
         }
         if case .christmas(let character) = visual, !frameStore.christmasArtwork.hasArtwork(for: character) { return false }
+        if case .monthly(let pack, _) = visual, !frameStore.monthlyArtwork.availablePacks.contains(pack) { return false }
         return motionState != .unknown
     }
 
@@ -109,7 +112,7 @@ final class StatusCharacterAnimator {
         switch visual {
         case .basic(_, let reactive): effective = reactive ? state : .active
         case .halloween(_, let animated): effective = animated ? state : .unknown
-        case .christmas: effective = state
+        case .christmas, .monthly: effective = state
         case .numbers: effective = .unknown
         }
         guard self.visual != visual || motionState != effective || !isActive else { return }
@@ -149,7 +152,7 @@ final class StatusCharacterAnimator {
         } else { base = nil }
         let image = CharacterArtwork.image(visual: visual, state: state, frame: pose.frame, basicImage: base, pose: pose,
             halloweenStore: frameStore.halloweenArtwork, renderSize: renderSize, basicStore: frameStore.basicArtwork,
-            christmasStore: frameStore.christmasArtwork)
+            christmasStore: frameStore.christmasArtwork, monthlyStore: frameStore.monthlyArtwork)
         if let image {
             if framesCache.count >= 384 { framesCache.removeAll(keepingCapacity: true) }
             framesCache[key] = image
@@ -239,6 +242,7 @@ final class StatusCharacterAnimator {
 final class CharacterGalleryAnimator {
     private let basicArtwork: BasicArtworkStore
     private let christmasArtwork: ChristmasArtworkStore
+    private let monthlyArtwork: MonthlyArtworkStore
     private let halloweenArtwork: HalloweenArtworkStore
     private let renderSize: CGFloat
     private let now: () -> TimeInterval
@@ -259,6 +263,7 @@ final class CharacterGalleryAnimator {
          reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) {
         basicArtwork = BasicArtworkStore(bundle: bundle)
         christmasArtwork = bundle == .main ? .shared : ChristmasArtworkStore(bundle: bundle)
+        monthlyArtwork = bundle == .main ? .shared : MonthlyArtworkStore(bundle: bundle)
         halloweenArtwork = HalloweenArtworkStore(bundle: bundle)
         self.renderSize = renderSize; self.now = now; self.reduceMotion = reduceMotion
         let center = NSWorkspace.shared.notificationCenter
@@ -317,7 +322,7 @@ final class CharacterGalleryAnimator {
             if let cached = cache[key] { return cached }
             let image = CharacterArtwork.image(visual: visual, state: state, frame: pose.frame, pose: pose,
                 halloweenStore: halloweenArtwork, renderSize: renderSize, basicStore: basicArtwork,
-                christmasStore: christmasArtwork, preserveMenuBarLayout: true)
+                christmasStore: christmasArtwork, monthlyStore: monthlyArtwork, preserveMenuBarLayout: true)
             if let image {
                 if cache.count >= 384 { cache.removeAll(keepingCapacity: true) }
                 cache[key] = image

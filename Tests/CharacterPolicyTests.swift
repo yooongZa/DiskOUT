@@ -36,6 +36,8 @@ import Foundation
                             ? .halloween(expectedCharacters[count], animated: true) : .numbers
                     } else if collection == .christmas && owned.contains(.christmas) {
                         expected = ChristmasCharacter(rawValue: count).map(CharacterVisual.christmas) ?? .numbers
+                    } else if case .monthly(let pack) = collection, owned.contains(pack) {
+                        expected = (0...9).contains(count) ? .monthly(pack, count: count) : .numbers
                     } else {
                         expected = (0...12).contains(count)
                             ? .basic(count: count, reactive: true) : .numbers
@@ -142,11 +144,11 @@ import Foundation
         let now = Date()
         func lease(_ packs: Set<CharacterPack>, schema: Int = 4, revision: Int64 = 10, ids: [String]? = nil, issued: Date? = nil, expiry: Date? = nil) -> CharacterEntitlementPayload {
             .init(schemaVersion: schema, installID: "test", revision: revision, issuedAt: issued ?? now,
-                  expiresAt: expiry ?? now.addingTimeInterval(600), entitlements: (ids ?? CharacterPack.allCases.map(\.rawValue)).map {
+                  expiresAt: expiry ?? now.addingTimeInterval(600), entitlements: (ids ?? CharacterPack.schema4.map(\.rawValue)).map {
                       .init(id: $0, status: CharacterPack(rawValue: $0).map { packs.contains($0) } == true ? .active : .free)
                   })
         }
-        let both = lease(Set(CharacterPack.allCases))
+        let both = lease(Set(CharacterPack.schema4))
         check(both.accepts(installID: "test", now: now), "complete current catalog valid")
         let oldIDs = [CharacterPack.baseMotion.rawValue, CharacterPack.halloween.rawValue]
         let cached = lease([.halloween], schema: 3, ids: oldIDs)
@@ -161,6 +163,54 @@ import Foundation
         check(!lease([], ids: ["base_motion_v1", "base_motion_v1"]).accepts(installID: "test", now: now), "duplicate grants rejected")
         check(!lease([], expiry: now.addingTimeInterval(901)).accepts(installID: "test", now: now), "denial limited to 15 minutes")
         check(!lease([.baseMotion], expiry: now).accepts(installID: "test", now: now), "expiry enforced")
+        let january = CharacterPack.newYear2027
+        let february = CharacterPack.valentine2027
+        var expanded = lease([.halloween, january], schema: 5, ids: CharacterPack.allCases.map(\.rawValue))
+        check(!expanded.accepts(installID: "test", now: now), "monthly schema requires explicit release readiness")
+        expanded.monthlySaleIDs = [february.rawValue]
+        check(expanded.accepts(installID: "test", now: now, previous: both), "schema 4 upgrades to 5")
+        check(expanded.activePacks == [.halloween, january], "released packs do not imply ownership")
+        check(!both.accepts(installID: "test", now: now, previous: expanded), "schema 4 cannot erase monthly grants")
+        for bad in [[february.rawValue, february.rawValue], ["other_2027"], [CharacterPack.christmas.rawValue]] {
+            expanded.monthlySaleIDs = bad
+            check(!expanded.accepts(installID: "test", now: now), "invalid sales list rejected")
+        }
+        let dates = ISO8601DateFormatter()
+        let januaryStart = dates.date(from: "2026-12-31T15:00:00Z")!
+        let overlap = dates.date(from: "2027-01-24T15:00:00Z")!
+        let ready: Set<CharacterPack> = [january, february]
+        check(CharacterSaleWindow.nextBoundary(after: januaryStart, packs: ready) == overlap,
+              "the next change with no trial running is the February preview")
+        check(CharacterSaleWindow.nextBoundary(after: overlap, packs: ready) == january.saleWindow!.saleEnd,
+              "sale end and trial end share a single boundary")
+        check(CharacterCollection.visible(artwork: [], owned: [], at: overlap) == [.basic, .halloween, .christmas],
+              "no missing artwork can open a checkout")
+        check(!CharacterCollection.visible(artwork: ready, owned: [], at: januaryStart).contains(.monthly(february)),
+              "hide future editions")
+        check(CharacterCollection.visible(artwork: ready, owned: [], at: overlap).suffix(2) == [.monthly(january), .monthly(february)],
+              "previous-month sale and next-month preview appear together")
+        check(CharacterPack.monthly2027.count == 12, "every planned edition has an identity")
+        for (index, pack) in CharacterPack.monthly2027.enumerated() {
+            let window = pack.saleWindow!
+            let previousMonth = String(format: "%04d-%02d", index == 0 ? 2026 : 2027, index == 0 ? 12 : index)
+            let day = [25, 25, 22, 25, 24, 25, 24, 25, 25, 24, 25, 24][index]
+            check(window.trialStart == dates.date(from: "\(previousMonth)-\(day - 1)T15:00:00Z"), "KST trial start")
+            check(window.saleStart.timeIntervalSince(window.trialStart) == 604800, "seven calendar days")
+            check(window.phase(at: window.trialStart.addingTimeInterval(-1)) == .upcoming, "no early access")
+            check(window.phase(at: window.trialStart) == .trial, "trial starts at midnight")
+            check(window.phase(at: window.saleStart.addingTimeInterval(-1)) == .trial, "last second of the trial")
+            check(window.phase(at: window.saleStart) == .onSale, "first second of the sale")
+            check(window.phase(at: window.saleEnd.addingTimeInterval(-1)) == .onSale, "last sale second")
+            check(window.phase(at: window.saleEnd) == .ended, "no sales in the next month")
+            let expectedEnd = index == 11 ? dates.date(from: "2027-12-31T15:00:00Z")!
+                : CharacterPack.monthly2027[index + 1].saleWindow!.saleStart
+            check(window.saleEnd == expectedEnd, "no overlap between sales")
+            let saved = CharacterSelection(display: .characters, collection: .monthly(pack))
+            saved.save(to: defaults)
+            check(CharacterSelection(defaults: defaults) == saved, "edition identity survives restart")
+            check(CharacterPresentationPolicy.visual(selection: saved, owned: [pack], count: 1) == .monthly(pack, count: 1),
+                  "past editions remain usable")
+        }
         print("CharacterPolicyTests: PASS")
     }
 }

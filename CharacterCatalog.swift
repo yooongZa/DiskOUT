@@ -1,7 +1,38 @@
 import Foundation
 
-enum CharacterCollection: String, CaseIterable {
+enum CharacterCollection: RawRepresentable, CaseIterable, Hashable {
     case basic, halloween, christmas
+    case monthly(CharacterPack)
+
+    static let allCases: [CharacterCollection] = [.basic, .halloween, .christmas]
+        + CharacterPack.monthly2027.map(CharacterCollection.monthly)
+
+    init?(rawValue: String) {
+        switch rawValue {
+        case "basic": self = .basic
+        case "halloween": self = .halloween
+        case "christmas": self = .christmas
+        default:
+            guard let pack = CharacterPack(rawValue: rawValue), pack.saleWindow != nil else { return nil }
+            self = .monthly(pack)
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .basic: return "basic"
+        case .halloween: return "halloween"
+        case .christmas: return "christmas"
+        case .monthly(let pack): return pack.rawValue
+        }
+    }
+
+    static func visible(artwork: Set<CharacterPack>, owned: Set<CharacterPack>, at now: Date) -> [Self] {
+        allCases.filter { collection in
+            guard case .monthly(let pack) = collection else { return true }
+            return artwork.contains(pack) && (owned.contains(pack) || pack.saleWindow!.phase(at: now) != .upcoming)
+        }
+    }
 
     // The display name can change with a seasonal edition; persisted IDs and ownership stay stable.
     var title: String {
@@ -9,6 +40,7 @@ enum CharacterCollection: String, CaseIterable {
         case .basic: return String(localized: "Basic Characters")
         case .halloween: return String(localized: "2026 Halloween")
         case .christmas: return CharacterPack.christmas.title
+        case .monthly(let pack): return pack.title
         }
     }
     var paidPack: CharacterPack? {
@@ -16,6 +48,7 @@ enum CharacterCollection: String, CaseIterable {
         case .basic: return nil
         case .halloween: return .halloween
         case .christmas: return .christmas
+        case .monthly(let pack): return pack
         }
     }
 
@@ -24,6 +57,7 @@ enum CharacterCollection: String, CaseIterable {
         case .basic: return (0...12).contains(count) ? .basic(count: count, reactive: true) : .numbers
         case .halloween: return HalloweenCharacter.character(for: count).map { .halloween($0, animated: true) } ?? .numbers
         case .christmas: return ChristmasCharacter(rawValue: count).map(CharacterVisual.christmas) ?? .numbers
+        case .monthly(let pack): return (0...9).contains(count) ? .monthly(pack, count: count) : .numbers
         }
     }
 
@@ -31,6 +65,7 @@ enum CharacterCollection: String, CaseIterable {
         switch visual(for: count) {
         case .halloween(let character, _): return character.previewTitle
         case .christmas(let character): return "\(count) · \(character.title)"
+        case .monthly(let pack, _): return "\(count) · \(pack.title)"
         default: return String(localized: "Drive Count: \(count)")
         }
     }
@@ -116,6 +151,7 @@ enum CharacterVisual: Equatable {
     case basic(count: Int, reactive: Bool)
     case halloween(HalloweenCharacter, animated: Bool)
     case christmas(ChristmasCharacter)
+    case monthly(CharacterPack, count: Int)
 }
 
 enum CharacterPresentationPolicy {

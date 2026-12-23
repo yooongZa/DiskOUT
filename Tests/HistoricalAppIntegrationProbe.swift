@@ -241,6 +241,42 @@ private final class HistoryStatusWindow: NSWindow {
     override func orderFrontRegardless() { frontRequests += 1 }
 }
 
+// Only the disposable QA application uses this subclass. Queue the entire gesture
+// when AppKit first asks for tracking input, before other events can select a row.
+private final class HistoryMenuApplication: NSApplication {
+    var beginGesture: (() -> Void)?
+
+    override func nextEvent(matching mask: NSEvent.EventTypeMask, until expiration: Date?,
+                            inMode mode: RunLoop.Mode, dequeue flag: Bool) -> NSEvent? {
+        if mode == .eventTracking, flag, let beginGesture {
+            self.beginGesture = nil
+            beginGesture()
+        }
+        return super.nextEvent(matching: mask, until: expiration, inMode: mode, dequeue: flag)
+    }
+}
+
+// The runner records entry into the real row handlers in its temporary copy.
+// In particular a lost mouse-up must not count as a successful drag cancellation.
+enum HistoryMenuInput {
+    static var observe: ((NSEvent) -> Void)?
+
+    static func verify(_ received: [NSEvent], expected: [NSEvent], gesture: String, timedOut: Bool) {
+        let details = "menu input \(gesture) expected=\(expected.map { $0.type.rawValue }) " +
+                      "received=\(received.map { $0.type.rawValue }) timeout=\(timedOut)"
+        verifyHistory(received.count == expected.count, details)
+        for (actual, sent) in zip(received, expected) {
+            verifyHistory(actual.type == sent.type, details)
+            verifyHistory(actual.windowNumber == sent.windowNumber && abs(actual.timestamp - sent.timestamp) < 0.000001,
+                          "unrelated event in \(details)")
+            verifyHistory(actual.locationInWindow == sent.locationInWindow && actual.modifierFlags == sent.modifierFlags,
+                          "changed position or modifiers in \(details)")
+            if sent.type == .keyDown { verifyHistory(actual.keyCode == sent.keyCode, "wrong key in \(details)") }
+        }
+        verifyHistory(!timedOut, details)
+    }
+}
+
 private enum HistoryCacheFixture {
     static var daInventory: (drives: [ExternalDrive], unmounted: [UnmountedExternal])?
     static var daTimestamp: Date?
@@ -1161,6 +1197,7 @@ extension AppDelegate {
     /// Send window-local events through AppKit's menu tracking loop. Finder and
     /// Disk Arbitration calls terminate at the fixture boundaries in this executable.
     private func verifyMountedDriveGestures() {
+        let application = NSApp as! HistoryMenuApplication
         let anchor = NSWindow(contentRect: NSRect(x: 120, y: 160, width: 20, height: 20),
                               styleMask: .borderless, backing: .buffered, defer: false)
         let name = "QA SSD"
@@ -1185,12 +1222,27 @@ extension AppDelegate {
             let row = item.view as! MountedDriveMenuRow
             if gesture == "replaced" { HistoryDiskFixture.changeAt = HistoryDiskFixture.reads + 1 }
 
-            let send = Timer(timeInterval: 0.03, repeats: false) { _ in
-                guard let window = row.window else { return }
+            var received: [NSEvent] = []
+            var expected: [NSEvent] = []
+            var sent = false
+            var timedOut = false
+            HistoryMenuInput.observe = { event in
+                received.append(event)
+                if gesture == "dragAcross", event.type == .leftMouseUp {
+                    // This cancelled drag leaves the menu open. Let the row finish first.
+                    DispatchQueue.main.async { menu.cancelTracking() }
+                }
+            }
+            application.beginGesture = {
+                guard let window = row.window else {
+                    verifyHistory(false, "menu row missing window for \(gesture)")
+                    return
+                }
                 row.layoutSubtreeIfNeeded()
                 let buttons = row.subviews.compactMap { $0 as? NSButton }
                 verifyHistory(buttons.count == 2 && buttons.allSatisfy { $0.accessibilityLabel()?.contains(name) == true },
                               "accessible drive and eject controls")
+                sent = true
                 if gesture == "axOpen" || gesture == "axEject" {
                     _ = buttons[gesture == "axOpen" ? 0 : 1].accessibilityPerformPress()
                     return
@@ -1202,32 +1254,44 @@ extension AppDelegate {
                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                         context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
                         isARepeat: false, keyCode: 36)!
-                    NSApp.postEvent(key, atStart: false)
+                    expected = [key]
+                    NSApp.postEvent(key, atStart: true)
                     return
                 }
                 let x = gesture == "button" ? buttons[1].frame.midX : buttons[0].frame.midX
                 let types: [NSEvent.EventType] = gesture == "right" || gesture == "replaced"
                     ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
                 let flags: NSEvent.ModifierFlags = gesture == "control" ? .control : (gesture == "command" ? .command : [])
-                for type in types {
+                expected = types.map { type in
                     let releaseX = gesture == "dragAcross" && type == .leftMouseUp ? buttons[1].frame.midX : x
                     let point = row.convert(NSPoint(x: releaseX, y: row.bounds.midY), to: nil)
-                    let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags,
+                    return NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags,
                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                         context: nil, eventNumber: 1, clickCount: 1, pressure: 0)!
-                    NSApp.postEvent(event, atStart: false)
                 }
+                // Inserting at the front in reverse order delivers down before up.
+                for event in expected.reversed() { NSApp.postEvent(event, atStart: true) }
             }
-            let timeout = Timer(timeInterval: 1.5, repeats: false) { _ in menu.cancelTracking() }
-            for timer in [send, timeout] { RunLoop.main.add(timer, forMode: .eventTracking) }
+            let timeout = Timer(timeInterval: 1.5, repeats: false) { _ in
+                timedOut = true
+                menu.cancelTracking()
+            }
+            RunLoop.main.add(timeout, forMode: .eventTracking)
             menu.popUp(positioning: item, at: NSPoint(x: 10, y: 10), in: anchor.contentView)
-            send.invalidate()
+            application.beginGesture = nil
+            HistoryMenuInput.observe = nil
             timeout.invalidate()
             var menuActionDelivered = false
             DispatchQueue.main.async { menuActionDelivered = true }
             let deadline = Date().addingTimeInterval(3)
             while (!menuActionDelivered || manualDiskCommands.isBusy) && Date() < deadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            }
+            verifyHistory(sent, "menu closed before sending \(gesture)")
+            HistoryMenuInput.verify(received, expected: expected, gesture: gesture, timedOut: timedOut)
+            verifyHistory(menuActionDelivered && !manualDiskCommands.isBusy, "unfinished action for \(gesture)")
+            if gesture == "replaced" {
+                verifyHistory(HistoryDiskFixture.reads >= HistoryDiskFixture.changeAt, "replacement identity not checked")
             }
             let shouldOpen = ["click", "command", "keyboard", "axOpen"].contains(gesture)
             verifyHistory(HistoryMountFixture.opened == (shouldOpen ? [url.path] : []), "Finder target for \(gesture)")
@@ -1287,7 +1351,7 @@ private enum HistoricalAppQA {
         let domain = Bundle.main.bundleIdentifier!
         defer { UserDefaults.standard.removePersistentDomain(forName: domain) }
         UserDefaults.standard.set(false, forKey: "settings.notifications.enabled")
-        _ = NSApplication.shared
+        _ = HistoryMenuApplication.shared
         NSApp.setActivationPolicy(.accessory)
         let expectedLanguage = URL(fileURLWithPath: CommandLine.arguments[1]).lastPathComponent
         let settingsLabel = ["en": "Login Items", "ko": "로그인 항목", "ja": "ログイン項目", "zh-Hans": "登录项"]

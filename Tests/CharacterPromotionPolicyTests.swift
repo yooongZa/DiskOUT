@@ -18,9 +18,9 @@ private final class PromotionFixture {
         defaults.removePersistentDomain(forName: suiteName)
     }
 
-    func store() -> CharacterPromotionStore {
+    func store(now: Date = Date()) -> CharacterPromotionStore {
         // Reconstruct both dependencies to exercise decoding of persisted state on restart.
-        CharacterPromotionStore(defaults: UserDefaults(suiteName: suiteName)!)
+        CharacterPromotionStore(defaults: UserDefaults(suiteName: suiteName)!, now: now)
     }
 
     func loadState(_ data: Data) {
@@ -185,7 +185,66 @@ private enum CharacterPromotionPolicyTests {
             return
         }
 
-        test("Christmas trial is independent, lasts 72 hours and restores Halloween") {
+        test("monthly preview requires complete artwork, explicit opt-in and the last seven KST days") {
+            let fixture = PromotionFixture()
+            let pack = CharacterPack.valentine2027
+            let window = pack.saleWindow!
+            let campaign = CharacterLaunchCampaign.campaign(for: pack)!
+            let available: Set<CharacterPack> = [.newYear2027, pack]
+            let store = CharacterPromotionStore(defaults: fixture.defaults, monthlyArtwork: available)
+            let offer = CharacterLaunchCampaign.current(purchasable: [.newYear2027, .christmas],
+                monthlyArtwork: available, at: window.trialStart)
+            try expect(offer == campaign, "a preview takes priority over old seasonal announcements")
+            try expect(store.shouldAnnounce(campaign, owned: [], purchasable: [.newYear2027],
+                context: .init(), at: window.trialStart), "independent of sale availability")
+            try expect(store.activePack(at: window.trialStart) == nil, "no automatic trial")
+            try expect(!fixture.store().startTrial(campaign, owned: [], purchasable: [pack], at: window.trialStart),
+                       "missing art stays hidden")
+            try expect(!store.startTrial(campaign, owned: [], purchasable: [], at: window.trialStart.addingTimeInterval(-1)),
+                       "early trial blocked")
+            try expect(store.startTrial(campaign, owned: [.newYear2027], purchasable: [], at: window.trialStart),
+                       "owning January does not prevent February trial")
+            let saved = selection(.characters, .monthly(.newYear2027))
+            try expect(store.effectiveSelection(saved: saved, owned: [.newYear2027], at: window.trialStart)
+                == selection(.characters, .monthly(pack)), "trial overlays the purchased edition")
+            try expect(store.cancelTrial(), "switch to saved selection")
+            let tomorrow = window.trialStart.addingTimeInterval(86400)
+            let next = CharacterPromotionStore(defaults: fixture.defaults, monthlyArtwork: available)
+            try expect(next.status(for: pack, owned: [], purchasable: [], at: tomorrow) == .available,
+                       "switching away preserves access for the rest of the week")
+            try expect(!next.shouldAnnounce(campaign, owned: [], purchasable: [], context: .init(), at: tomorrow),
+                       "returning does not repeat the promotion")
+            try expect(next.startTrial(campaign, owned: [], purchasable: [], at: window.saleStart.addingTimeInterval(-1)),
+                       "last-second opt in is allowed")
+            try expect(next.expiration == window.saleStart, "late preview does not extend the deadline")
+            let restarted = CharacterPromotionStore(defaults: fixture.defaults, monthlyArtwork: available)
+            try expect(restarted.status(for: pack, owned: [], purchasable: [], at: window.saleStart.addingTimeInterval(-1))
+                == .active(until: window.saleStart), "refund of January does not end February preview")
+            try expect(restarted.effectiveSelection(saved: saved, owned: [.newYear2027], at: window.saleStart) == saved,
+                       "return to saved selection exactly at midnight")
+            try expect(restarted.expireTrial(at: window.saleStart.addingTimeInterval(86400)), "wake after midnight")
+            try expect(!restarted.startTrial(campaign, owned: [], purchasable: [pack], at: window.saleStart),
+                       "no second trial during sales")
+        }
+
+        test("monthly trial history coexists with the 2026 trial and rejects an invented deadline") {
+            let fixture = PromotionFixture()
+            let pack = CharacterPack.newYear2027
+            let window = pack.saleWindow!
+            let store = CharacterPromotionStore(defaults: fixture.defaults, monthlyArtwork: [pack])
+            try begin(store, at: window.trialStart.addingTimeInterval(-259200))
+            try expect(store.expireTrial(at: window.trialStart), "legacy 72 hours still expire exactly")
+            try expect(store.startTrial(CharacterLaunchCampaign.campaign(for: pack)!, owned: [],
+                purchasable: [], at: window.trialStart), "previous seasonal trial does not block January")
+            try expect(store.expireTrial(at: window.saleStart), "monthly preview expires")
+            try expect(trialStatus(fixture.store(), at: window.saleStart) == .ended, "old history kept")
+            fixture.loadState(try persistedTrial(startedAt: window.trialStart.timeIntervalSinceReferenceDate,
+                expiresAt: window.saleStart.timeIntervalSinceReferenceDate + 1, packID: pack.rawValue))
+            let tampered = CharacterPromotionStore(defaults: fixture.defaults, monthlyArtwork: [pack])
+            try expect(tampered.activePack(at: window.trialStart) == nil, "tampered fixed deadline rejected")
+        }
+
+        test("Christmas trial is independent, lasts 168 hours and restores Halloween") {
             let fixture = PromotionFixture()
             let store = fixture.store()
             try begin(store)
@@ -196,11 +255,51 @@ private enum CharacterPromotionPolicyTests {
             _ = store.cancelTrial()
             try expect(store.startTrial(christmas, owned: [.halloween], purchasable: [], at: start), "preview before sales")
             let saved = selection(.characters, .halloween)
+            let christmasEnd = start.addingTimeInterval(604_800)
             let restored = fixture.store()
-            try expect(restored.effectiveSelection(saved: saved, owned: [.halloween], at: end.addingTimeInterval(-1)).collection == .christmas,
-                       "trial persists until original deadline")
-            try expect(restored.effectiveSelection(saved: saved, owned: [.halloween], at: end) == saved, "return to saved collection")
-            try expect(!restored.startTrial(christmas, owned: [], purchasable: [.christmas], at: end), "trial consumed once per pack")
+            try expect(restored.status(for: .christmas, owned: [.halloween], purchasable: [], at: end)
+                == .active(until: christmasEnd), "Christmas continues after the third day")
+            try expect(restored.effectiveSelection(saved: saved, owned: [.halloween], at: christmasEnd.addingTimeInterval(-1)).collection == .christmas,
+                       "trial persists until the end of the seventh day")
+            try expect(restored.effectiveSelection(saved: saved, owned: [.halloween], at: christmasEnd) == saved, "return to saved collection")
+            try expect(!restored.startTrial(christmas, owned: [], purchasable: [.christmas], at: christmasEnd), "trial consumed once per pack")
+        }
+
+        test("updating an active 72-hour Christmas trial preserves its original start and extends only once") {
+            let fixture = PromotionFixture()
+            fixture.loadState(try persistedTrial(packID: CharacterPack.christmas.rawValue))
+            let updated = fixture.store(now: end.addingTimeInterval(-1))
+            let deadline = start.addingTimeInterval(604_800)
+            try expect(updated.expiration == deadline && updated.activePack(at: end) == .christmas,
+                       "extend from opt-in, not from the upgrade")
+            let restart = fixture.store(now: end.addingTimeInterval(1))
+            try expect(restart.expiration == deadline && restart.activePack(at: deadline.addingTimeInterval(-1)) == .christmas,
+                       "persist the new deadline even after the old one passes")
+            try expect(restart.expireTrial(at: deadline), "expire exactly seven days from opt-in")
+            let finished = fixture.store(now: deadline)
+            try expect(trialStatus(finished, at: deadline) == .ended && !announces(finished),
+                       "preserve unrelated Halloween history")
+            try expect(finished.status(for: .christmas, owned: [], purchasable: [], at: deadline) == .ended,
+                       "updating cannot grant a second Christmas trial")
+        }
+
+        test("updating never revives expired, canceled or malformed Christmas trials") {
+            for (offset, adjustment) in [(0, 0), (1, 0), (-60, 1), (-60, -1), (-259_201, 0)] {
+                let fixture = PromotionFixture()
+                fixture.loadState(try persistedTrial(expiresAt: end.timeIntervalSinceReferenceDate + Double(adjustment),
+                                                     packID: CharacterPack.christmas.rawValue))
+                let now = end.addingTimeInterval(Double(offset))
+                let updated = fixture.store(now: now)
+                try expect(updated.activePack(at: now) == nil, "reject expired or invalid 3-day record")
+                _ = updated.expireTrial(at: now)
+                let later = fixture.store(now: end)
+                try expect(later.status(for: .christmas, owned: [], purchasable: [], at: end) == .ended,
+                           "preserve consumed record")
+            }
+            let canceled = PromotionFixture()
+            canceled.loadState(try JSONSerialization.data(withJSONObject: ["usedTrials": [CharacterPack.christmas.rawValue]]))
+            try expect(!canceled.store(now: start).startTrial(.christmas2026, owned: [], purchasable: [], at: start),
+                       "explicit cancellation stays final")
         }
 
         test("announcement is consumed only by markAnnounced and persists across restart") {

@@ -41,11 +41,12 @@ struct PaddleBillingConfiguration {
         baseURL != nil && Self.isValidPaddlePriceID(oneTimePriceID) && entitlementPublicKey?.count == 32
     }
 
-    func checkoutURL(installationID: String, bindingSecret: String, product: CharacterPack? = nil) -> URL? {
+    func checkoutURL(installationID: String, bindingSecret: String, product: CharacterPack? = nil,
+                     monthlyOffers: Set<CharacterPack> = []) -> URL? {
         guard let url = endpoint(path: "/checkout"),
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         if let product {
-            guard canPurchase(product) else { return nil }
+            guard canPurchase(product, monthlyOffers: monthlyOffers) else { return nil }
             components.queryItems = [URLQueryItem(name: "product", value: product.rawValue)]
         } else if characterPacksEnabled {
             return nil // Updated clients never sell the retired basic-artwork product.
@@ -65,9 +66,10 @@ struct PaddleBillingConfiguration {
         endpoint(path: characterPacksEnabled ? "/v2/entitlements" : "/v1/entitlement")
     }
 
-    func canPurchase(_ product: CharacterPack) -> Bool {
-        guard product != .baseMotion, characterPacksEnabled, isConfigured,
-              let priceID = characterPriceIDs[product], Self.isValidPaddlePriceID(priceID),
+    func canPurchase(_ product: CharacterPack, monthlyOffers: Set<CharacterPack> = []) -> Bool {
+        guard product != .baseMotion, characterPacksEnabled, isConfigured else { return false }
+        if product.saleWindow != nil { return monthlyOffers.contains(product) }
+        guard let priceID = characterPriceIDs[product], Self.isValidPaddlePriceID(priceID),
               priceID != oneTimePriceID else { return false }
         return characterPriceIDs.filter { Self.isValidPaddlePriceID($0.value) && $0.value == priceID }.count == 1
     }
@@ -353,6 +355,9 @@ final class PaddleBillingController {
     private(set) var ownedCharacterPacks = Set<CharacterPack>()
     private(set) var purchaseTarget: CharacterPack?
     private var lastCharacterPayload: CharacterEntitlementPayload?
+    private let monthlyArtwork: Set<CharacterPack>
+    private var releasedMonthlyPacks = Set<CharacterPack>()
+    var onMonthlyOffersChanged: (() -> Void)?
     var onCharacterPacksChanged: (() -> Void)?
 
     var onAccessChanged: ((Bool) -> Void)?
@@ -382,12 +387,14 @@ final class PaddleBillingController {
          session: URLSession = .shared,
          scheduler: BillingScheduling = MainQueueBillingScheduler(),
          refreshSchedule: PaddleBillingRefreshSchedule = PaddleBillingRefreshSchedule(),
+         monthlyArtwork: Set<CharacterPack> = [],
          purchasePollDelays: [TimeInterval] = PaddleBillingController.defaultPurchasePollDelays) {
         self.configuration = configuration
         self.secureStore = secureStore
         self.session = session
         self.scheduler = scheduler
         self.refreshSchedule = refreshSchedule
+        self.monthlyArtwork = monthlyArtwork
         self.purchasePollDelays = purchasePollDelays
         if configuration.isConfigured {
             let credentials = Self.loadOrCreateBindingCredentials(store: secureStore)
@@ -412,13 +419,20 @@ final class PaddleBillingController {
         return configuration.checkoutURL(installationID: installationID, bindingSecret: bindingSecret)
     }
 
+    private var monthlyOffers: Set<CharacterPack> {
+        let now = scheduler.now
+        return releasedMonthlyPacks.filter { $0.saleWindow?.phase(at: now) == .onSale }
+    }
+
     func canPurchase(_ product: CharacterPack) -> Bool {
-        isConfigured && configuration.canPurchase(product) && !ownedCharacterPacks.contains(product)
+        isConfigured && !ownedCharacterPacks.contains(product) &&
+            configuration.canPurchase(product, monthlyOffers: monthlyOffers)
     }
 
     func checkoutURL(for product: CharacterPack) -> URL? {
         guard canPurchase(product), let bindingSecret else { return nil }
-        return configuration.checkoutURL(installationID: installationID, bindingSecret: bindingSecret, product: product)
+        return configuration.checkoutURL(installationID: installationID, bindingSecret: bindingSecret,
+                                         product: product, monthlyOffers: monthlyOffers)
     }
 
     private var purchaseTargetGranted: Bool {
@@ -478,6 +492,7 @@ final class PaddleBillingController {
 
         if configuration.characterPacksEnabled {
             request.setValue("4", forHTTPHeaderField: "X-DiskOUT-Character-Schema")
+            request.setValue("5", forHTTPHeaderField: "X-DiskOUT-Monthly-Schema")
         }
         refreshGeneration += 1
         let generation = refreshGeneration
@@ -520,7 +535,8 @@ final class PaddleBillingController {
     func startPurchasePolling(for product: CharacterPack? = nil) {
         precondition(Thread.isMainThread)
         guard !isStopped, isConfigured else { return }
-        if let product, !configuration.canPurchase(product) { return }
+        // A checkout opened just before midnight can finish after its sales window closes.
+        if let product, !configuration.canPurchase(product, monthlyOffers: releasedMonthlyPacks) { return }
         purchaseTarget = product
         purchasePollGeneration += 1
         let generation = purchasePollGeneration
@@ -805,14 +821,20 @@ final class PaddleBillingController {
         entitlementStatus = payload.status
         let granted = payload.status == .active
         let packs: Set<CharacterPack>
+        let previousReleases = releasedMonthlyPacks
         switch payload {
-        case .legacy: packs = [] // Legacy envelopes never grant new product IDs on the client.
+        case .legacy:
+            packs = [] // Legacy envelopes never grant new product IDs on the client.
+            releasedMonthlyPacks = []
         case .characters(let value):
             lastCharacterPayload = value
             packs = value.activePacks
+            releasedMonthlyPacks = monthlyArtwork.intersection(
+                (value.monthlySaleIDs ?? []).compactMap(CharacterPack.init(rawValue:)))
         }
         setCharacterPacks(packs)
         setAccess(granted)
+        if previousReleases != releasedMonthlyPacks { onMonthlyOffersChanged?() }
 
         leaseGeneration += 1
         let generation = leaseGeneration

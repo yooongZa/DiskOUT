@@ -2083,7 +2083,7 @@ private enum PaddleBillingControllerTests {
             "DiskOUTChristmasPriceID": "pri_" + String(repeating: "d", count: 26),
         ])
         func envelope(_ packs: Set<CharacterPack>, revision: Int64, schema: Int = 4) throws -> Data {
-            let available: [CharacterPack] = schema == 3 ? [.baseMotion, .halloween] : CharacterPack.allCases
+            let available: [CharacterPack] = schema == 3 ? [.baseMotion, .halloween] : CharacterPack.schema4
             let payload = CharacterEntitlementPayload(schemaVersion: schema, installID: installationID,
                 revision: revision, issuedAt: Date(), expiresAt: Date().addingTimeInterval(600),
                 entitlements: available.map { .init(id: $0.rawValue, status: packs.contains($0) ? .active : .free) })
@@ -2093,7 +2093,7 @@ private enum PaddleBillingControllerTests {
                 signature: key.signature(for: bytes).base64EncodedString()))
         }
         let legacyMotion = try envelope([.baseMotion, .halloween], revision: 1, schema: 3)
-        let both = try envelope(Set(CharacterPack.allCases), revision: 2)
+        let both = try envelope(Set(CharacterPack.schema4), revision: 2)
         let revoked = try envelope([.halloween], revision: 3)
         var response = legacyMotion
         StubURLProtocol.reset { _, request in
@@ -2118,7 +2118,7 @@ private enum PaddleBillingControllerTests {
         expect(controller.isPurchasePolling, "second purchase polls while first is owned")
         response = both
         result = nil; controller.refresh { result = $0 }
-        expect(waitUntil { controller.ownedCharacterPacks == Set(CharacterPack.allCases) }, "second grant arrives")
+        expect(waitUntil { controller.ownedCharacterPacks == Set(CharacterPack.schema4) }, "second grant arrives")
         expect(!controller.isPurchasePolling, "target grant stops polling")
         response = revoked
         result = nil; controller.refresh { result = $0 }
@@ -2131,8 +2131,95 @@ private enum PaddleBillingControllerTests {
         controller.stop(); session.invalidateAndCancel()
     }
 
+    private static func testMonthlyPurchaseTimingAndLegacyCache() throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let configuration = PaddleBillingConfiguration(infoDictionary: [
+            "DiskOUTBillingBaseURL": "https://billing.test",
+            "DiskOUTPaddleOneTimePriceID": oneTimePriceID,
+            "DiskOUTEntitlementPublicKey": key.publicKey.rawRepresentation.base64EncodedString(),
+            "DiskOUTCharacterPacksEnabled": true,
+            "DiskOUTHalloweenPriceID": "pri_" + String(repeating: "c", count: 26),
+            "DiskOUTChristmasPriceID": "pri_" + String(repeating: "d", count: 26),
+        ])
+        let january = CharacterPack.newYear2027, february = CharacterPack.valentine2027
+        let cutoff = january.saleWindow!.saleEnd
+        let clock = TestBillingScheduler(now: cutoff.addingTimeInterval(-2))
+        let old: Set<CharacterPack> = [.halloween, .christmas]
+        func envelope(_ owned: Set<CharacterPack>, revision: Int64, schema: Int = 5,
+                      released: [CharacterPack] = [.newYear2027, .valentine2027]) throws -> Data {
+            let packs = schema == 4 ? CharacterPack.schema4 : CharacterPack.allCases
+            let payload = CharacterEntitlementPayload(schemaVersion: schema, installID: installationID,
+                revision: revision, issuedAt: clock.now, expiresAt: clock.now.addingTimeInterval(600),
+                entitlements: packs.map { .init(id: $0.rawValue, status: owned.contains($0) ? .active : .free) },
+                monthlySaleIDs: schema == 5 ? released.map(\.rawValue) : nil)
+            let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+            let bytes = try encoder.encode(payload)
+            return try JSONEncoder().encode(SignedEnvelope(payload: bytes.base64EncodedString(),
+                signature: key.signature(for: bytes).base64EncodedString()))
+        }
+        let cached = try envelope(old, revision: 12, schema: 4)
+        let store = makeStore(cachedEntitlement: cached)
+        var response = try envelope(old, revision: 12)
+        StubURLProtocol.reset { _, request in
+            expect(request.value(forHTTPHeaderField: "X-DiskOUT-Character-Schema") == "4", "keep schema 4 fallback")
+            expect(request.value(forHTTPHeaderField: "X-DiskOUT-Monthly-Schema") == "5", "opt in to monthly editions")
+            return StubURLProtocol.Plan(data: response)
+        }
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+        let controller = PaddleBillingController(configuration: configuration, secureStore: store, session: session,
+            scheduler: clock, monthlyArtwork: [january, february], purchasePollDelays: [20, 40])
+        var releaseChanges = 0
+        controller.onMonthlyOffersChanged = { releaseChanges += 1 }
+        func refresh(_ expected: Bool = true) {
+            var result: Bool?
+            controller.refresh { result = $0 }
+            expect(waitUntil { result != nil } && result == expected, "signed monthly refresh result")
+        }
+        controller.start()
+        expect(controller.ownedCharacterPacks == old, "cached 2026 purchases apply before the network")
+        expect(!controller.canPurchase(january), "unverified offer stays closed")
+        refresh()
+        expect(releaseChanges == 1, "offer-only changes reach settings")
+        expect(controller.canPurchase(january) && controller.checkoutURL(for: february) == nil,
+               "January sale and February trial stay independent")
+        let url = controller.checkoutURL(for: january)!
+        expect(url.query == "product=newyear_2027" && url.fragment?.contains("binding_secret=") == true,
+               "send only the edition ID in the URL query")
+        controller.startPurchasePolling(for: january)
+        clock.advance(by: 2)
+        expect(!controller.canPurchase(january) && controller.canPurchase(february),
+               "the current month changes even without a new lease")
+        expect(controller.isPurchasePolling, "existing checkout continues across the cutoff")
+        response = try envelope(old.union([january]), revision: 13)
+        refresh()
+        expect(!controller.isPurchasePolling && controller.ownedCharacterPacks == old.union([january]),
+               "late confirmation grants the original edition")
+        response = try envelope(old.union([january, february]), revision: 14, released: [])
+        refresh()
+        expect(!controller.canPurchase(february), "owned pack is never offered twice")
+        response = try envelope(old.union([february]), revision: 15, released: [])
+        refresh()
+        expect(controller.ownedCharacterPacks == old.union([february]), "one refund leaves the other three packs intact")
+        response = cached
+        refresh(false)
+        expect(controller.ownedCharacterPacks == old.union([february]), "old response cannot erase new ownership")
+        controller.stop()
+        let relaunched = PaddleBillingController(configuration: configuration, secureStore: store, session: session,
+            scheduler: clock, monthlyArtwork: [])
+        response = try envelope(old, revision: 16)
+        relaunched.start()
+        expect(relaunched.ownedCharacterPacks == old.union([february]), "cache survives restart without artwork")
+        var completed = false
+        relaunched.refresh { completed = $0 }
+        expect(waitUntil { completed } && !relaunched.canPurchase(february),
+               "a signed sale still requires bundled artwork")
+        relaunched.stop()
+    }
+
     static func main() throws {
         precondition(Thread.isMainThread)
+        try testMonthlyPurchaseTimingAndLegacyCache()
         try testIndependentCharacterPurchasesAndRevocation()
         testMissingConfigurationFailsClosedWithoutNetwork()
         testConfigurationRejectsMalformedPublicSettingsAndPreservesBasePath()

@@ -1,7 +1,83 @@
 import AppKit
 import ImageIO
 
-/// Refreshed basic and approved Halloween artwork, rasterized at 1x/2x.
+/// A monthly edition is one transparent template PNG. Columns are counts 0...9.
+/// Rows are asleep, six active frames and six busy frames. All tiles share the same canvas.
+final class MonthlyArtworkStore {
+    static let shared = MonthlyArtworkStore(bundle: .main)
+    private let files: [CharacterPack: URL]
+    private let cache = NSCache<NSString, CGImage>()
+    let availablePacks: Set<CharacterPack>
+
+    convenience init(bundle: Bundle) {
+        var urls = [CharacterPack: URL]()
+        for pack in CharacterPack.monthly2027 {
+            urls[pack] = bundle.url(forResource: "Monthly_\(pack.rawValue)", withExtension: "png")
+        }
+        self.init(files: urls)
+    }
+
+    init(files: [CharacterPack: URL]) {
+        self.files = files
+        availablePacks = Set(files.compactMap { pack, url in
+            guard pack.saleWindow != nil, let sheet = Self.load(url), Self.hasAllFrames(sheet) else { return nil }
+            return pack
+        })
+        // Keep the menu bar and gallery hot without retaining a year of decoded artwork.
+        cache.countLimit = 2
+    }
+
+    private static func load(_ url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetType(source) as String? == "public.png",
+              CGImageSourceGetCount(source) == 1,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width % 10 == 0, (64...256).contains(width / 10), height == 13 * (width / 10),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
+        return image
+    }
+
+    private static func hasAllFrames(_ sheet: CGImage) -> Bool {
+        // Inspect alpha at menu-bar scale. Empty tiles and opaque contact sheets are not sellable.
+        let side = 32, width = 10 * side, height = 13 * side
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+        context.setBlendMode(.copy)
+        context.interpolationQuality = .high
+        context.draw(sheet, in: CGRect(x: 0, y: 0, width: width, height: height))
+        for row in 0..<13 {
+            for column in 0..<10 {
+                var ink = 0, clear = 0
+                for y in (row * side)..<((row + 1) * side) {
+                    for x in (column * side)..<((column + 1) * side) {
+                        let alpha = pixels[(y * width + x) * 4 + 3]
+                        if alpha >= 64 { ink += 1 }
+                        if alpha <= 16 { clear += 1 }
+                    }
+                }
+                guard ink >= 12, clear >= 12 else { return false }
+            }
+        }
+        return true
+    }
+
+    func sprite(_ pack: CharacterPack, count: Int, state: CharacterMotionState, pose: CharacterRenderPose) -> CGImage? {
+        guard availablePacks.contains(pack), let url = files[pack], (0...9).contains(count) else { return nil }
+        let key = pack.rawValue as NSString
+        guard let sheet = cache.object(forKey: key) ?? Self.load(url) else { return nil }
+        cache.setObject(sheet, forKey: key)
+        let side = sheet.width / 10
+        let row = pose.sleepStep >= 4 ? 0 : (state == .busy ? 7 : 1) + max(0, pose.frame) % 6
+        return sheet.cropping(to: CGRect(x: count * side, y: row * side, width: side, height: side))
+    }
+}
+
+/// Character artwork rasterized at 1x/2x.
 enum CharacterArtwork {
     static func isBicycle(_ visual: CharacterVisual) -> Bool {
         switch visual {
@@ -16,6 +92,7 @@ enum CharacterArtwork {
                       basicImage: NSImage? = nil, pose: CharacterRenderPose? = nil,
                       halloweenStore: HalloweenArtworkStore = .shared, renderSize: CGFloat = 21,
                       basicStore: BasicArtworkStore = .shared, christmasStore: ChristmasArtworkStore = .shared,
+                      monthlyStore: MonthlyArtworkStore = .shared,
                       preserveMenuBarLayout: Bool = false) -> NSImage? {
         guard visual != .numbers else { return nil }
         let pose = pose ?? .init(frame: frame % frameCount(for: visual), sleepStep: state == .rest ? 8 : 0,
@@ -27,6 +104,11 @@ enum CharacterArtwork {
             guard halloweenStore.hasArtwork(for: character) else { return nil }
         }
         if case .christmas(let character) = visual, !christmasStore.hasArtwork(for: character) { return nil }
+        var monthlyImage: CGImage?
+        if case .monthly(let pack, let count) = visual {
+            monthlyImage = monthlyStore.sprite(pack, count: count, state: state, pose: pose)
+            guard monthlyImage != nil else { return nil }
+        }
         let bicycle = isBicycle(visual)
         // Settings can enlarge the menu bar layout without squeezing bicycles into a square.
         // Larger review renders still fit the same 30 × 21 drawing inside a square.
@@ -57,6 +139,11 @@ enum CharacterArtwork {
                 context.cgContext.translateBy(x: -10.5, y: -1.5)
             }
             switch visual {
+            case .monthly:
+                if let monthlyImage {
+                    context.cgContext.interpolationQuality = .high
+                    context.cgContext.draw(monthlyImage, in: CGRect(x: 0, y: 0, width: 21, height: 21))
+                }
             case .christmas(let character): drawChristmas(character, store: christmasStore, pose: pose, state: state)
             case .numbers: break
             case .basic(let count, _):
@@ -114,7 +201,7 @@ enum CharacterArtwork {
         switch visual {
         case .basic(let count, _): return [4, 5, 9].contains(count)
         case .halloween(let character, _): return [.hound, .desk, .fox].contains(character)
-        case .christmas: return true
+        case .christmas, .monthly: return true
         case .numbers: return false
         }
     }
@@ -137,7 +224,7 @@ enum CharacterArtwork {
             case .bicycle, .spider: return (2.4, 2.6)
             default: return (15.3, 2.6)
             }
-        case .christmas, .numbers: return (15.3, 2.6)
+        case .christmas, .monthly, .numbers: return (15.3, 2.6)
         }
     }
 

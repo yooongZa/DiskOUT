@@ -1,6 +1,204 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "New Year Party": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "New Year Party" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "새해 파티" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "新年パーティー" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "新年派对" } }
+      }
+    },
+    "Love & Chocolate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Love & Chocolate" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "사랑과 초콜릿" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "恋とチョコレート" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "爱与巧克力" } }
+      }
+    },
+    "Easter Egg Hunt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Easter Egg Hunt" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "부활절 달걀 찾기" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "イースターの卵探し" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "复活节彩蛋寻宝" } }
+      }
+    },
+    "Cherry Blossom": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Cherry Blossom" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "벚꽃 축제" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "桜まつり" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "樱花节" } }
+      }
+    },
+    "Wonder Carnival": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Wonder Carnival" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "꿈의 놀이공원" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "夢の遊園地" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "奇妙游乐园" } }
+      }
+    },
+    "June Bride": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "June Bride" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "6월의 신부" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ジューンブライド" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "六月新娘" } }
+      }
+    },
+    "Beach Party": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Beach Party" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "해변 파티" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ビーチパーティー" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "海滩派对" } }
+      }
+    },
+    "Summer Nights": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Summer Nights" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "한여름 밤의 축제" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "夏の夜祭り" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "夏夜庆典" } }
+      }
+    },
+    "Harvest Moon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Harvest Moon" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "추석 보름달" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "中秋の名月" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "中秋明月" } }
+      }
+    },
+    "Spooky Night": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Spooky Night" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "으스스한 밤" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "ハロウィンの夜" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "万圣奇妙夜" } }
+      }
+    },
+    "Autumn Feast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Autumn Feast" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "가을 만찬" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "秋のごちそう" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "金秋盛宴" } }
+      }
+    },
+    "Christmas Magic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Christmas Magic" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "크리스마스의 마법" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "クリスマスの魔法" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "圣诞魔法" } }
+      }
+    },
+    "%@ · Free Trial": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%@ · Free Trial" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "%@ · 무료 체험" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@ · 無料体験" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%@ · 免费试用" } }
+      }
+    },
+    "%@ · This Month": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%@ · This Month" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "%@ · 이달의 팩" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@ · 今月のパック" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%@ · 本月限定" } }
+      }
+    },
+    "%@ · Trial": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%@ · Trial" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "%@ · 체험 중" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@ · 体験中" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%@ · 试用中" } }
+      }
+    },
+    "Free Menu Bar Trial": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Free Menu Bar Trial" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "메뉴 막대에서 무료 체험" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "メニューバーで無料体験" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "在菜单栏免费试用" } }
+      }
+    },
+    "The trial ends when sales start. No automatic charge.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The trial ends when sales start. No automatic charge." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "판매가 시작되면 체험이 끝납니다. 자동으로 결제되지 않습니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "販売開始と同時に体験が終了します。自動で課金されることはありません。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "开售时试用结束，不会自动扣费。" } }
+      }
+    },
+    "Sale Ended": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sale Ended" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "판매 종료" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "販売終了" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已停售" } }
+      }
+    },
+    "Sale ends %@. Keep the pack after the sale.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sale ends %@. Keep the pack after the sale." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "%@에 판매가 끝납니다. 구매한 팩은 계속 사용할 수 있습니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "販売は%@までです。購入したパックはその後も使えます。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "将于 %@ 停售。购买后可继续使用。" } }
+      }
+    },
+    "Sales start %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sales start %@" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "판매 시작 %@" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "販売開始 %@" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "开售时间 %@" } }
+      }
+    },
+    "Unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Unavailable" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "구매 불가" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "購入できません" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "暂不可购买" } }
+      }
+    },
+    "You can still restore a previous purchase.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "You can still restore a previous purchase." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "이미 구매했다면 복원할 수 있습니다." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "購入済みのパックは復元できます。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "您仍可恢复之前的购买。" } }
+      }
+    },
     "Force Eject and Sleep": {
       "extractionState": "manual",
       "localizations": {
@@ -6299,31 +6497,31 @@
         }
       }
     },
-    "3-day trial started": {
+    "%lld-day trial started": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "3-day trial started"
+            "value": "%lld-day trial started"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "3일 체험이 시작됐어요"
+            "value": "%lld일 체험이 시작됐어요"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "3日間の体験を開始しました"
+            "value": "%lld日間の体験を開始しました"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已开始 3 天试用"
+            "value": "已开始 %lld 天试用"
           }
         }
       }
@@ -6502,31 +6700,31 @@
         }
       }
     },
-    "3-Day Menu Bar Trial": {
+    "%lld-Day Menu Bar Trial": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "3-Day Menu Bar Trial"
+            "value": "%lld-Day Menu Bar Trial"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "메뉴바에서 3일 체험"
+            "value": "메뉴바에서 %lld일 체험"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "メニューバーで3日間体験"
+            "value": "メニューバーで%lld日間体験"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在菜单栏试用 3 天"
+            "value": "在菜单栏试用 %lld 天"
           }
         }
       }
@@ -6560,31 +6758,31 @@
         }
       }
     },
-    "Try for 3 Days": {
+    "Try for %lld Days": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Try for 3 Days"
+            "value": "Try for %lld Days"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "3일 체험하기"
+            "value": "%lld일 체험하기"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "3日間体験する"
+            "value": "%lld日間体験する"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "试用 3 天"
+            "value": "试用 %lld 天"
           }
         }
       }
@@ -6705,31 +6903,31 @@
         }
       }
     },
-    "This pack's 3-day trial has ended.": {
+    "You've already tried this pack on this Mac.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This pack's 3-day trial has ended."
+            "value": "You've already tried this pack on this Mac."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 팩의 3일 체험을 모두 사용했습니다."
+            "value": "이 Mac에서 이미 체험한 팩입니다."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このパックの3日間の体験は終了しました。"
+            "value": "このMacではすでにこのパックを体験済みです。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此角色包的 3 天试用已结束。"
+            "value": "你已在这台 Mac 上试用过此角色包。"
           }
         }
       }
@@ -6821,31 +7019,31 @@
         }
       }
     },
-    "%@ · 3-day trial started": {
+    "%@ · %lld-day trial started": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ · 3-day trial started"
+            "value": "%@ · %lld-day trial started"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ · 3일 체험 중"
+            "value": "%@ · %lld일 체험 중"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ · 3日間の体験中"
+            "value": "%@ · %lld日間の体験中"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ · 3 天试用中"
+            "value": "%@ · %lld 天试用中"
           }
         }
       }

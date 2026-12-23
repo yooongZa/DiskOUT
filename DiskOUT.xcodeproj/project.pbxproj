@@ -31,6 +31,7 @@
 		6E991C3577A5365CDF9ACA0C /* PremiumStatusCharacters.png in Resources */ = {isa = PBXBuildFile; fileRef = ACFEC8A78861352EF16B2EEF /* PremiumStatusCharacters.png */; };
 		7523D8899A1F7D3583B376CB /* ChristmasWorkshop.png in Resources */ = {isa = PBXBuildFile; fileRef = 86B82BD6711C13454241265A /* ChristmasWorkshop.png */; };
 		772BB3DE9A7F68F3F0299E83 /* CharacterSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71C8A3D5233C17DB3F69005C /* CharacterSettingsView.swift */; };
+		7B8D8FE8980A744EFC3360F4 /* Monthly_newyear_2027.png in Resources */ = {isa = PBXBuildFile; fileRef = 712EF61B690463397017010E /* Monthly_newyear_2027.png */; };
 		7BAFBE8B28951CD32B87BA5A /* SleepUnmountPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D544B97EEC4FF82E7DFC464 /* SleepUnmountPolicy.swift */; };
 		810652675D49F82940AA06AC /* CharacterPromotionPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2ABFD395E1D5AA080A4C824 /* CharacterPromotionPolicy.swift */; };
 		82D2B22085E05A0C9764F243 /* HalloweenBroom.png in Resources */ = {isa = PBXBuildFile; fileRef = A07183D1040FF104BCAEE3E0 /* HalloweenBroom.png */; };
@@ -77,6 +78,7 @@
 		6E1DD6532547840663F8F880 /* MountedDriveMenuRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MountedDriveMenuRow.swift; sourceTree = "<group>"; };
 		6EC0B7318D0615479CF2EFB9 /* PaddleBilling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaddleBilling.swift; sourceTree = "<group>"; };
 		712762B0E8BD7EDF8181869A /* HalloweenHound.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = HalloweenHound.png; sourceTree = "<group>"; };
+		712EF61B690463397017010E /* Monthly_newyear_2027.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = Monthly_newyear_2027.png; sourceTree = "<group>"; };
 		71C8A3D5233C17DB3F69005C /* CharacterSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterSettingsView.swift; sourceTree = "<group>"; };
 		7392D9A22592D7CF302DA3F4 /* CharacterArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterArtwork.swift; sourceTree = "<group>"; };
 		74A0011A5FA68393C540806C /* BasicBicycle.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = BasicBicycle.png; sourceTree = "<group>"; };
@@ -136,6 +138,7 @@
 				712762B0E8BD7EDF8181869A /* HalloweenHound.png */,
 				D7291770ED6F515B262556FC /* HalloweenScythe.png */,
 				680C2D80DA79AE9152FE92E7 /* HalloweenWeb.png */,
+				712EF61B690463397017010E /* Monthly_newyear_2027.png */,
 				ACFEC8A78861352EF16B2EEF /* PremiumStatusCharacters.png */,
 				8AE3FB77ABEA83464780A0AF /* PremiumStatusCharacters@2x.png */,
 			);
@@ -269,6 +272,7 @@
 				F480E0780B83EA04C60128FA /* HalloweenScythe.png in Resources */,
 				1D5FFF66F8B2E714AA5636B4 /* HalloweenWeb.png in Resources */,
 				9D3769CF9AF66C58988F8680 /* Localizable.xcstrings in Resources */,
+				7B8D8FE8980A744EFC3360F4 /* Monthly_newyear_2027.png in Resources */,
 				6E991C3577A5365CDF9ACA0C /* PremiumStatusCharacters.png in Resources */,
 				0D90E960F2F73EA404CDF6E4 /* PremiumStatusCharacters@2x.png in Resources */,
 			);
@@ -349,7 +353,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 50;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 495S4FVMCB;
 				DISKOUT_CHRISTMAS_PRICE_ID = pri_01m8tn2yktaj8p3w8khmj1qge9;
@@ -371,7 +375,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 0.6.17;
+				MARKETING_VERSION = 0.6.18;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -418,7 +422,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 50;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 495S4FVMCB;
 				DISKOUT_CHRISTMAS_PRICE_ID = pri_01m8tn2yktaj8p3w8khmj1qge9;
@@ -434,7 +438,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 0.6.17;
+				MARKETING_VERSION = 0.6.18;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

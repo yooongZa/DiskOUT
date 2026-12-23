@@ -13,6 +13,7 @@ DiskOUT is a macOS utility for ejecting, mounting, and monitoring external drive
 - The advertised base price is **USD 3.90 per seasonal character pack as a one-time purchase**. The checkout shows the final localized price and any applicable tax before payment.
 - Paddle is the Merchant of Record and processes the transaction, receipt, tax, and eligible refund.
 - A completed purchase grants a personal, non-exclusive right to use the purchased pack on one Mac at a time. Each pack includes 10 seasonal characters, usable year-round. It is not a recurring subscription.
+- Monthly editions are sold during their named calendar month in Korea Standard Time (UTC+9). The optional free preview runs for the last seven days of the previous month and ends without a charge. You can continue to use and restore the edition you bought after the sale ends.
 - Premium can be moved to another Mac with the private recovery code. Moving it rebinds the purchase to the new Mac, and the previous Mac loses access after its next online verification.
 - The recovery code is a bearer credential. You must keep it private and must not publish, sell, or share it.
 - Premium requires a periodic online entitlement check. A previously verified Mac can remain active offline only until its signed lease expires, for at most 30 days.

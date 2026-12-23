@@ -21,6 +21,8 @@ When DiskOUT checks, purchases, transfers, or displays details for Premium, its 
 - purchase, refund, dispute, entitlement, and event timestamps or status; and
 - network metadata necessarily handled by Cloudflare, such as IP address and request headers.
 
+For monthly editions, the billing database also stores the selected pack ID, DiskOUT order ID, order status, creation time and sale deadline. Paddle receives the order and pack IDs with the installation UUID and the binding secret’s hash.
+
 The billing database does not store the raw binding secret, recovery code, raw claim token, raw webhook body, card number, billing address, or customer email. Paddle receives and processes checkout, identity, payment, tax, receipt, and refund information as Merchant of Record under [Paddle's Privacy Notice](https://www.paddle.com/legal/privacy).
 
 ## 3. Update and reliability telemetry

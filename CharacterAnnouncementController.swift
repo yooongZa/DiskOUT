@@ -21,8 +21,16 @@ final class CharacterAnnouncementView: NSView {
 
     init(campaign: CharacterLaunchCampaign, kind: Kind, bundle: Bundle = .main) {
         animator = CharacterGalleryAnimator(bundle: bundle, renderSize: UI.characterPreviewSize)
-        titleLabel = NSTextField(labelWithString: kind == .release ? campaign.releaseTitle
-            : String(localized: "\(campaign.collection.title) · 3-day trial started"))
+        let trialTitle: String
+        let trialAccessibilityLabel: String
+        if let days = campaign.pack.trialDaysFromStart {
+            trialTitle = String(localized: "\(campaign.collection.title) · \(days)-day trial started")
+            trialAccessibilityLabel = String(localized: "\(days)-day trial started")
+        } else {
+            trialTitle = String(localized: "\(campaign.collection.title) · Free Trial")
+            trialAccessibilityLabel = trialTitle
+        }
+        titleLabel = NSTextField(labelWithString: kind == .release ? campaign.releaseTitle : trialTitle)
         super.init(frame: .zero)
         titleLabel.font = .systemFont(ofSize: UI.bodySize, weight: .medium)
         titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -40,7 +48,9 @@ final class CharacterAnnouncementView: NSView {
         primaryButton.bezelStyle = .rounded
         primaryButton.controlSize = .small
         primaryButton.font = .systemFont(ofSize: UI.captionSize)
-        if kind == .release { primaryButton.toolTip = String(localized: "3-Day Menu Bar Trial") }
+        if kind == .release {
+            primaryButton.toolTip = campaign.pack.menuBarTrialTitle
+        }
         primaryButton.target = self; primaryButton.action = #selector(primaryAction)
         primaryButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         dismissButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: String(localized: "Dismiss Character Announcement"))
@@ -85,7 +95,7 @@ final class CharacterAnnouncementView: NSView {
             }
         }
         animator.configure(collection: campaign.collection)
-        setAccessibilityLabel(kind == .release ? String(localized: "New Characters") : String(localized: "3-day trial started"))
+        setAccessibilityLabel(kind == .release ? String(localized: "New Characters") : trialAccessibilityLabel)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

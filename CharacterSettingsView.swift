@@ -17,6 +17,14 @@ final class CharacterSettingsView: NSStackView {
     private var lastSelection: CharacterSelection
     private var lastOwned: Set<CharacterPack>
     private let series = NSPopUpButton()
+    private let monthlyArtwork: Set<CharacterPack>
+    private let now: () -> Date
+    private var visibleCollections = [CharacterCollection]()
+    private let monthlyRow = NSStackView()
+    private let salePreview = NSButton()
+    private let trialPreview = NSButton()
+    private var remainingTimeTimer: Timer?
+    private var trialRowPack: CharacterPack?
     private let gallery = NSStackView()
     private let previews = (0..<CharacterPreviewTimeline.characterCount).map { _ in NSImageView() }
     private let numberPreview = NSTextField(labelWithString: "2")
@@ -44,18 +52,19 @@ final class CharacterSettingsView: NSStackView {
          trialStatus: @escaping (CharacterPack) -> CharacterTrialStatus = { _ in .unavailable },
          startTrial: @escaping (CharacterPack) -> Void = { _ in },
          endTrial: @escaping () -> Void = {},
+         monthlyArtwork: Set<CharacterPack> = MonthlyArtworkStore.shared.availablePacks,
+         now: @escaping () -> Date = Date.init,
          layoutChanged: @escaping () -> Void = {}) {
         self.selection = selection; self.owned = owned; self.purchasable = purchasable
         self.busy = busy; self.apply = apply; self.purchase = purchase; self.layoutChanged = layoutChanged
         self.effectiveSelection = effectiveSelection; self.trialStatus = trialStatus
         self.startTrial = startTrial; self.endTrial = endTrial
+        self.monthlyArtwork = monthlyArtwork; self.now = now
         draft = effectiveSelection?() ?? selection(); lastSelection = selection(); lastOwned = owned()
         super.init(frame: .zero)
         orientation = .vertical; alignment = .leading; spacing = UI.spacing
         widthAnchor.constraint(equalToConstant: UI.settingsContentWidth).isActive = true
 
-        series.addItem(withTitle: String(localized: "Numbers"))
-        series.addItems(withTitles: CharacterCollection.allCases.map(\.title))
         series.target = self; series.action = #selector(seriesChanged)
         series.setAccessibilityLabel(String(localized: "Characters"))
         let seriesLabel = NSTextField(labelWithString: String(localized: "Characters"))
@@ -64,6 +73,16 @@ final class CharacterSettingsView: NSStackView {
         seriesRow.orientation = .horizontal; seriesRow.alignment = .centerY; seriesRow.spacing = UI.rowSpacing
         addArrangedSubview(seriesRow)
         seriesRow.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+
+        monthlyRow.orientation = .horizontal; monthlyRow.spacing = UI.rowSpacing
+        monthlyRow.distribution = .fillEqually
+        for button in [salePreview, trialPreview] {
+            button.bezelStyle = .roundRect; button.controlSize = .small
+            button.target = self; button.action = #selector(showMonthlyPreview(_:))
+            monthlyRow.addArrangedSubview(button)
+        }
+        addArrangedSubview(monthlyRow)
+        monthlyRow.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
 
         let caption = NSTextField(labelWithString: String(localized: "Preview"))
         caption.font = .systemFont(ofSize: UI.captionSize); caption.textColor = .secondaryLabelColor
@@ -158,17 +177,66 @@ final class CharacterSettingsView: NSStackView {
     }
 
     private func updatePlayback() {
-        animator.setActive(previewVisible && draft.display == .characters && window?.occlusionState.contains(.visible) == true)
+        let visible = previewVisible && window?.occlusionState.contains(.visible) == true
+        animator.setActive(visible && draft.display == .characters)
+        let phase = draft.collection.paidPack?.saleWindow?.phase(at: now())
+        let showsMonthlyTrial = !trialRow.isHidden && trialRowPack?.saleWindow != nil
+        if visible && (showsMonthlyTrial || (!offer.isHidden && (phase == .trial || phase == .onSale))) {
+            if remainingTimeTimer == nil {
+                remainingTimeTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+                    self?.refresh()
+                }
+            }
+        } else {
+            remainingTimeTimer?.invalidate(); remainingTimeTimer = nil
+        }
+    }
+
+    private func updateCollections(at date: Date, owned packs: Set<CharacterPack>) {
+        let collections = CharacterCollection.visible(artwork: monthlyArtwork, owned: packs, at: date)
+        if collections != visibleCollections {
+            visibleCollections = collections
+            series.removeAllItems()
+            series.addItem(withTitle: String(localized: "Numbers"))
+            series.addItems(withTitles: collections.map(\.title))
+        }
+        // Both shortcuts only open a preview. Starting a trial or paying always takes another click.
+        for (button, phase) in [(salePreview, CharacterSaleWindow.Phase.onSale), (trialPreview, .trial)] {
+            let pack = monthlyArtwork.first { !packs.contains($0) && $0.saleWindow?.phase(at: date) == phase }
+            button.isHidden = pack == nil
+            if let pack {
+                button.identifier = NSUserInterfaceItemIdentifier(pack.rawValue)
+                button.title = phase == .trial ? String(localized: "\(pack.title) · Free Trial")
+                    : String(localized: "\(pack.title) · This Month")
+            }
+        }
+        monthlyRow.isHidden = salePreview.isHidden && trialPreview.isHidden
+    }
+
+    @objc private func showMonthlyPreview(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue, let pack = CharacterPack(rawValue: id),
+              monthlyArtwork.contains(pack), let phase = pack.saleWindow?.phase(at: now()),
+              phase == .trial || phase == .onSale else { return }
+        preview(collection: .monthly(pack))
+    }
+
+    private func localDeadline(_ deadline: Date, relativeTo date: Date) -> String {
+        let local = DateFormatter.localizedString(from: deadline, dateStyle: .medium, timeStyle: .short)
+        let relative = RelativeDateTimeFormatter().localizedString(for: deadline, relativeTo: date)
+        return "\(local) (\(relative))"
     }
 
     func refresh() {
         var current = selection()
         let packs = owned()
+        let date = now()
+        updateCollections(at: date, owned: packs)
         let newlyOwned = packs.subtracting(lastOwned)
         lastOwned = packs
+        let trialPack = activeTrialPack
         // Apply a just-purchased pack only while it is still the user's selected preview.
         // Record ownership first because applying can synchronously refresh the settings again.
-        if current == lastSelection, draft.display == .characters,
+        if current == lastSelection, draft.display == .characters, trialPack == nil,
            let pack = draft.collection.paidPack, newlyOwned.contains(pack) {
             apply(draft)
             current = selection()
@@ -176,17 +244,16 @@ final class CharacterSettingsView: NSStackView {
         if current != lastSelection {
             lastSelection = current; draft = current
         }
+        if !visibleCollections.contains(draft.collection) { draft.collection = .basic }
         let numbers = draft.display == .numbers
-        series.selectItem(at: numbers ? 0 : (CharacterCollection.allCases.firstIndex(of: draft.collection) ?? 0) + 1)
+        series.selectItem(at: numbers ? 0 : (visibleCollections.firstIndex(of: draft.collection) ?? 0) + 1)
         gallery.isHidden = numbers; numberPreview.isHidden = !numbers
         descriptionLabel.stringValue = numbers ? String(localized: "Show the number of connected drives.")
             : String(localized: "Preview shows characters sleeping and moving. In the menu bar, characters respond to drive activity.")
         let displayed = effectiveSelection?() ?? current
-        let activeTrial = displayed.collection.paidPack.map { pack -> Bool in
-            if case .active = trialStatus(pack) { return true }
-            return false
-        } ?? false
-        let activeCollection = displayed.collection.paidPack.map { !packs.contains($0) && !activeTrial } == true
+        let activeTrial = trialPack != nil && displayed.collection.paidPack == trialPack
+        let activeCollection = !visibleCollections.contains(displayed.collection)
+            || displayed.collection.paidPack.map { !packs.contains($0) && !activeTrial } == true
             ? CharacterCollection.basic : displayed.collection
         let activeTitle = displayed.display == .numbers ? String(localized: "Numbers") : activeCollection.title
         appliedStatusLabel.stringValue = String(localized: "Using: \(activeTitle)")
@@ -195,31 +262,56 @@ final class CharacterSettingsView: NSStackView {
         if let pack = draft.collection.paidPack, !numbers, !packs.contains(pack) {
             offer.isHidden = false
             offerTitle.stringValue = draft.collection.title
-            purchaseButton.title = purchasable(pack) ? "USD $\(pack.priceUSD) · \(String(localized: "Buy Pack…"))" : String(localized: "Coming Soon")
+            let canBuy = purchasable(pack)
+            purchaseButton.title = canBuy ? "USD $\(pack.priceUSD) · \(String(localized: "Buy Pack…"))" : String(localized: "Coming Soon")
             purchaseButton.toolTip = String(localized: "One-Time Purchase")
-            purchaseButton.isEnabled = purchasable(pack) && !busy()
+            purchaseButton.isEnabled = canBuy && !busy()
+            offerDetail.stringValue = String(localized: "10 seasonal characters. One-time purchase, yours year-round.")
+            if let window = pack.saleWindow {
+                switch window.phase(at: date) {
+                case .upcoming: offer.isHidden = true
+                case .trial:
+                    let start = localDeadline(window.saleStart, relativeTo: date)
+                    offerDetail.stringValue = String(localized: "Sales start \(start)")
+                case .onSale:
+                    let end = localDeadline(window.saleEnd, relativeTo: date)
+                    offerDetail.stringValue = String(localized: "Sale ends \(end). Keep the pack after the sale.")
+                    if !canBuy { purchaseButton.title = String(localized: "Unavailable") }
+                case .ended:
+                    purchaseButton.title = String(localized: "Sale Ended")
+                    offerDetail.stringValue = String(localized: "You can still restore a previous purchase.")
+                }
+            }
         } else { offer.isHidden = true }
-        let trialPack = numbers ? activeTrialPack : (draft.collection.paidPack ?? activeTrialPack)
-        if let pack = trialPack, !packs.contains(pack) {
+        trialRowPack = trialPack ?? (numbers ? nil : draft.collection.paidPack)
+        if let pack = trialRowPack, !packs.contains(pack) {
             switch trialStatus(pack) {
             case .unavailable: break
             case .available:
                 trialRow.isHidden = false
-                trialTitle.stringValue = String(localized: "3-Day Menu Bar Trial")
-                trialDetail.stringValue = String(localized: "Your previous selection returns when the trial ends.")
-                trialButton.title = String(localized: "Try for 3 Days")
+                trialTitle.stringValue = pack.menuBarTrialTitle
                 trialButton.isEnabled = !busy()
+                if let days = pack.trialDaysFromStart {
+                    trialDetail.stringValue = String(localized: "Your previous selection returns when the trial ends.")
+                    trialButton.title = String(localized: "Try for \(days) Days")
+                } else {
+                    trialDetail.stringValue = String(localized: "The trial ends when sales start. No automatic charge.")
+                    trialButton.title = String(localized: "Try for Free")
+                }
             case .active(let until):
                 trialRow.isHidden = false
-                trialTitle.stringValue = String(localized: "Trying These Characters")
-                let date = DateFormatter.localizedString(from: until, dateStyle: .medium, timeStyle: .short)
-                trialDetail.stringValue = String(localized: "Trial ends \(date)")
+                trialTitle.stringValue = pack.saleWindow == nil && pack == draft.collection.paidPack
+                    ? String(localized: "Trying These Characters") : String(localized: "\(pack.title) · Trial")
+                let deadline = pack.saleWindow == nil
+                    ? DateFormatter.localizedString(from: until, dateStyle: .medium, timeStyle: .short)
+                    : localDeadline(until, relativeTo: date)
+                trialDetail.stringValue = String(localized: "Trial ends \(deadline)")
                 trialButton.title = String(localized: "End Trial")
                 trialButton.isEnabled = true
             case .ended:
                 trialRow.isHidden = false
                 trialTitle.stringValue = String(localized: "Trial Finished")
-                trialDetail.stringValue = String(localized: "This pack's 3-day trial has ended.")
+                trialDetail.stringValue = String(localized: "You've already tried this pack on this Mac.")
                 trialButton.title = String(localized: "Trial Used")
                 trialButton.isEnabled = false
             }
@@ -237,8 +329,8 @@ final class CharacterSettingsView: NSStackView {
         if index == 0 {
             draft = selection(); draft.display = .numbers
         } else {
-            guard CharacterCollection.allCases.indices.contains(index - 1) else { return }
-            draft.display = .characters; draft.collection = CharacterCollection.allCases[index - 1]
+            guard visibleCollections.indices.contains(index - 1) else { return }
+            draft.display = .characters; draft.collection = visibleCollections[index - 1]
         }
         if draft.display == .numbers || draft.collection.paidPack.map({ owned().contains($0) }) != false {
             apply(draft)
@@ -260,7 +352,7 @@ final class CharacterSettingsView: NSStackView {
     }
 
     @objc private func trialClicked() {
-        guard let pack = (draft.display == .numbers ? nil : draft.collection.paidPack) ?? activeTrialPack else { return }
+        guard let pack = trialRowPack else { return }
         switch trialStatus(pack) {
         case .available where !busy(): startTrial(pack)
         case .active: endTrial()
@@ -270,6 +362,7 @@ final class CharacterSettingsView: NSStackView {
     }
 
     deinit {
+        remainingTimeTimer?.invalidate()
         if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
     }
 }

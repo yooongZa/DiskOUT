@@ -114,7 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var characterSelection = CharacterSelection(defaults: .standard)
     private var characterActivity = CharacterActivityPolicy()
     private var previousCharacterPacks = Set<CharacterPack>()
-    private let characterPromotionStore = CharacterPromotionStore()
+    private let characterPromotionStore = CharacterPromotionStore(monthlyArtwork: MonthlyArtworkStore.shared.availablePacks)
+    private var nextCharacterBoundary: Date?
     private let characterAnnouncement = CharacterAnnouncementController()
     private let characterPromotionDiskActivity = CharacterPromotionActivityTracker()
     private var characterTrialExpiryWorkItem: DispatchWorkItem?
@@ -229,31 +230,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         characterPromotionObservers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.dismissCharacterAnnouncement() })
+        for name in [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange] {
+            characterPromotionObservers.append(NotificationCenter.default.addObserver(
+                forName: name, object: nil, queue: .main
+            ) { [weak self] _ in self?.reconcileCharacterTrial(forceCalendarRefresh: true) })
+        }
         reconcileCharacterTrial()
     }
 
-    private func reconcileCharacterTrial() {
+    private func reconcileCharacterTrial(forceCalendarRefresh: Bool = false) {
         precondition(Thread.isMainThread)
-        guard statusItem != nil else { return }
-        if characterPromotionStore.expireTrial() {
-            characterAnnouncement.dismiss()
+        guard statusItem != nil, !isTerminating else { return }
+        let now = Date()
+        let crossedBoundary = nextCharacterBoundary.map { $0 <= now } ?? false
+        let calendarChanged = crossedBoundary || forceCalendarRefresh
+        if characterPromotionStore.expireTrial(at: now) || calendarChanged {
+            dismissCharacterAnnouncement()
             applyCountTitle()
             settingsWindowController?.refreshExternalState()
         }
-        scheduleCharacterTrialExpiry()
+        if crossedBoundary { billingController?.refresh() }
+        scheduleCharacterTrialExpiry(at: now)
     }
 
-    private func scheduleCharacterTrialExpiry() {
+    private func scheduleCharacterTrialExpiry(at now: Date = Date()) {
         characterTrialExpiryWorkItem?.cancel(); characterTrialExpiryWorkItem = nil
-        guard !isTerminating, let expiry = characterPromotionStore.expiration else { return }
+        nextCharacterBoundary = CharacterSaleWindow.nextBoundary(after: now,
+            packs: MonthlyArtworkStore.shared.availablePacks)
+        let deadlines = [characterPromotionStore.expiration, nextCharacterBoundary].compactMap { $0 }
+        guard !isTerminating, let expiry = deadlines.min() else { return }
         let item = DispatchWorkItem { [weak self] in self?.reconcileCharacterTrial() }
         characterTrialExpiryWorkItem = item
-        // The exact final deadline is retained; a minute checkpoint also catches clock changes.
-        DispatchQueue.main.asyncAfter(deadline: .now() + min(60, max(0.1, expiry.timeIntervalSinceNow)), execute: item)
+        // A single wall-clock deadline covers an open settings pane even without an active trial.
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(0.05, expiry.timeIntervalSinceNow), execute: item)
     }
 
     private func scheduleCharacterAnnouncement(afterMenuGeneration generation: UInt) {
-        guard let campaign = CharacterLaunchCampaign.current(purchasable: characterPurchasablePacks),
+        guard let campaign = CharacterLaunchCampaign.current(purchasable: characterPurchasablePacks,
+              monthlyArtwork: MonthlyArtworkStore.shared.availablePacks),
               characterPromotionStore.shouldAnnounce(campaign,
             owned: billingController?.ownedCharacterPacks ?? [],
             purchasable: characterPurchasablePacks, context: characterAnnouncementContext),
@@ -750,7 +764,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             self?.updateAnimatedStatusCharacterFrame()
         }
 
-        let controller = PaddleBillingController()
+        let controller = PaddleBillingController(monthlyArtwork: MonthlyArtworkStore.shared.availablePacks)
+        controller.onMonthlyOffersChanged = { [weak self] in self?.settingsWindowController?.refreshExternalState() }
         controller.onAccessChanged = { [weak self] granted in
             guard let self else { return }
             log.info("Premium status presentation access → \(granted, privacy: .public)")
@@ -1631,6 +1646,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     @objc private func showSettingsWindow(_ sender: Any?) {
         dismissCharacterAnnouncement()
         reconcileCharacterTrial()
+        if MonthlyArtworkStore.shared.availablePacks.contains(where: { $0.saleWindow?.phase(at: Date()) == .onSale }) {
+            billingController?.refresh()
+        }
         if settingsWindowController == nil {
             settingsWindowController = SettingsWindowController(onHotkeyChanged: { [weak self] in
                 self?.installHotkey()
@@ -1673,8 +1691,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 },
                 characterTrialStatus: { [weak self] pack in
                     guard let self else { return .unavailable }
+                    // Trial eligibility consults only this pack. Monthly trials use the local calendar.
+                    let canBuy = pack.saleWindow == nil && self.billingController?.canPurchase(pack) == true
                     return self.characterPromotionStore.status(for: pack,
-                        owned: self.billingController?.ownedCharacterPacks ?? [], purchasable: self.characterPurchasablePacks)
+                        owned: self.billingController?.ownedCharacterPacks ?? [], purchasable: canBuy ? [pack] : [])
                 },
                 startCharacterTrial: { [weak self] in self?.startCharacterTrial($0) },
                 endCharacterTrial: { [weak self] in self?.endCharacterTrial() },

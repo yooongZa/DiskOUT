@@ -1,6 +1,62 @@
 import AppKit
 
 @main enum CharacterArtworkTests {
+    private static func verifyMonthlyFrames(resources: URL, bundle: Bundle) throws {
+        // A synthetic alpha pattern lets the test check every cell without shipping test art.
+        let side = 64
+        func writeSheet(_ pack: CharacterPack, missingLast: Bool) throws {
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side * 10, pixelsHigh: side * 13,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            let context = NSGraphicsContext(bitmapImageRep: bitmap)!.cgContext
+            context.clear(CGRect(x: 0, y: 0, width: side * 10, height: side * 13))
+            context.setFillColor(NSColor.black.cgColor)
+            for row in 0..<13 {
+                for count in 0..<10 where !missingLast || row != 12 || count != 9 {
+                    context.fill(CGRect(x: count * side + 4, y: (12 - row) * side + 4,
+                                        width: 12 + count * 4, height: 12 + row * 3))
+                }
+            }
+            try bitmap.representation(using: .png, properties: [:])!
+                .write(to: resources.appendingPathComponent("Monthly_\(pack.rawValue).png"))
+        }
+        let pack = CharacterPack.newYear2027
+        try writeSheet(pack, missingLast: false)
+        try writeSheet(.valentine2027, missingLast: true)
+        let store = MonthlyArtworkStore(bundle: bundle)
+        precondition(store.availablePacks == [pack], "all 130 cells must be usable")
+        precondition(CharacterArtwork.image(visual: .monthly(.valentine2027, count: 0), state: .active,
+            frame: 0, monthlyStore: store) == nil, "no partially populated pack")
+        var signatures = Set<Data>()
+        for count in 0..<10 {
+            for row in 0..<13 {
+                let state: CharacterMotionState = row == 0 ? .rest : row <= 6 ? .active : .busy
+                let frame = max(0, row - 1) % 6
+                let pose = CharacterRenderPose(frame: frame, sleepStep: row == 0 ? 8 : 0, breathFrame: 0, zFrame: -1)
+                let sprite = store.sprite(pack, count: count, state: state, pose: pose)!
+                let rep = NSBitmapImageRep(cgImage: sprite)
+                precondition(rep.colorAt(x: 4 + 12 + count * 4 - 1, y: 59)?.alphaComponent == 1)
+                precondition(rep.colorAt(x: 4 + 12 + count * 4, y: 59)?.alphaComponent == 0)
+                precondition(rep.colorAt(x: 5, y: 60 - (12 + row * 3))?.alphaComponent == 1)
+                precondition(rep.colorAt(x: 5, y: 59 - (12 + row * 3))?.alphaComponent == 0)
+                let image = CharacterArtwork.image(visual: .monthly(pack, count: count), state: state, frame: frame,
+                    pose: pose, monthlyStore: store)!
+                precondition(image.isTemplate && image.representations.map(\.pixelsWide) == [21, 42])
+                signatures.insert((image.representations.last as! NSBitmapImageRep).representation(using: .png, properties: [:])!)
+            }
+        }
+        precondition(signatures.count == 130, "frame order distinguishes both gaits and all counts")
+        let gallery = CharacterGalleryAnimator(bundle: bundle, reduceMotion: { true })
+        var previews: [NSImage?] = []
+        gallery.onFramesChanged = { previews = $0 }
+        gallery.configure(collection: .monthly(pack))
+        precondition(previews.count == 10 && previews.allSatisfy { $0 != nil }, "reduced motion preview")
+        let menu = StatusCharacterAnimator(frameStore: StatusCharacterFrameStore(bundle: bundle), reduceMotion: { true })
+        menu.configure(visual: .monthly(pack, count: 9), state: .busy)
+        precondition(menu.currentImage() != nil, "monthly static menu bar image")
+        menu.invalidate()
+    }
+
     // The menu and settings have independent animation clocks and bitmap caches.
     // Check the returned images at both scales, including the switch back from another pack.
     private static func verifyChristmasFrames(bundle: Bundle, store: StatusCharacterFrameStore) {
@@ -74,6 +130,11 @@ import AppKit
         _ = NSApplication.shared
         guard CommandLine.arguments.count >= 2, let bundle = Bundle(path: CommandLine.arguments[1]) else { fatalError("Pass built app path") }
         let store = StatusCharacterFrameStore(bundle: bundle)
+        let required = ProcessInfo.processInfo.environment["DISKOUT_REQUIRED_MONTHLY_PACKS"] ?? ""
+        let expected = Set(required.split(separator: ",").map(String.init))
+        let available = Set(store.monthlyArtwork.availablePacks.map(\.rawValue))
+        let missing = expected.subtracting(available)
+        precondition(missing.isEmpty, "Missing or incomplete monthly artwork in the app: \(missing.sorted())")
         precondition(store.halloweenArtwork.hasCompleteCollection, "All approved Halloween artwork must ship in the app")
         precondition(store.basicArtwork.hasCompleteCollection, "All 13 basic characters must ship in the app")
         // The individual v2 assets must drive the character store, even without a
@@ -92,6 +153,7 @@ import AppKit
             try FileManager.default.copyItem(at: source, to: individualResources.appendingPathComponent("\(name).png"))
         }
         let individualBundle = Bundle(url: individualURL)!
+        try verifyMonthlyFrames(resources: individualResources, bundle: individualBundle)
         let individualBasic = BasicArtworkStore(bundle: individualBundle)
         let individualHalloween = HalloweenArtworkStore(bundle: individualBundle)
         for count in [2, 9] {
@@ -129,7 +191,11 @@ import AppKit
         let visuals: [CharacterVisual] = (0...12).map { .basic(count: $0, reactive: true) }
             + HalloweenCharacter.allCases.map { .halloween($0, animated: true) }
         let christmasVisuals = ChristmasCharacter.allCases.map(CharacterVisual.christmas)
-        for visual in visuals + christmasVisuals {
+        // Exercise the release bundle's actual monthly sheets at both menu bar scales.
+        let monthlyVisuals = CharacterPack.monthly2027.filter(store.monthlyArtwork.availablePacks.contains)
+            .flatMap { pack in (0..<10).map { CharacterVisual.monthly(pack, count: $0) } }
+        let allVisuals = visuals + christmasVisuals + monthlyVisuals
+        for visual in allVisuals {
             var row: [NSImage] = []
             for state in states {
                 var poses = Set<Data>()
@@ -139,7 +205,8 @@ import AppKit
                     else { basic = nil }
                     guard let icon = CharacterArtwork.image(visual: visual, state: state, frame: frame,
                         basicImage: basic, halloweenStore: store.halloweenArtwork, basicStore: store.basicArtwork,
-                        christmasStore: store.christmasArtwork) else { fatalError("Missing image") }
+                        christmasStore: store.christmasArtwork, monthlyStore: store.monthlyArtwork)
+                    else { fatalError("Missing image for \(visual)") }
                     precondition(icon.representations.count == 2 && icon.isTemplate == (visual != .christmas(.snowman)))
                     for representation in icon.representations {
                         let bitmap = representation as! NSBitmapImageRep
@@ -544,10 +611,11 @@ import AppKit
             for (index, row) in images.enumerated() {
                 let y = CGFloat(height - 55 - index * 34)
                 let title: String
-                switch (visuals + christmasVisuals)[index] {
+                switch allVisuals[index] {
                 case .basic(let count, _): title = "Basic \(count)"
                 case .halloween(let character, _): title = character.rawValue
                 case .christmas(let character): title = character.title
+                case .monthly(let pack, let count): title = "\(pack.title) \(count)"
                 case .numbers: title = "Numbers"
                 }
                 (title as NSString).draw(at: NSPoint(x: 10, y: y + 4), withAttributes: attributes)
@@ -566,6 +634,6 @@ import AppKit
             NSGraphicsContext.restoreGraphicsState()
             try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
         }
-        print("CharacterArtworkTests: PASS (8 individual v2 assets; 33 characters, bicycle 8-pose cycles, 1x/2x; distinct pose cycles, face details and squid attachment; edges through rest-to-active/busy; fixed bicycle body; live transitions and stop/resume)")
+        print("CharacterArtworkTests: PASS (8 individual v2 assets; \(allVisuals.count) characters including \(monthlyVisuals.count) monthly, bicycle 8-pose cycles, 1x/2x; distinct pose cycles, face details and squid attachment; edges through rest-to-active/busy; fixed bicycle body; live transitions and stop/resume)")
     }
 }
