@@ -75,9 +75,11 @@ final class CharacterSettingsView: NSStackView {
         seriesRow.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
 
         monthlyRow.orientation = .horizontal; monthlyRow.spacing = UI.rowSpacing
-        monthlyRow.distribution = .fillEqually
+        // The current edition and next trial can have very different localized title widths.
+        monthlyRow.distribution = .fillProportionally
         for button in [salePreview, trialPreview] {
             button.bezelStyle = .roundRect; button.controlSize = .small
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
             button.target = self; button.action = #selector(showMonthlyPreview(_:))
             monthlyRow.addArrangedSubview(button)
         }

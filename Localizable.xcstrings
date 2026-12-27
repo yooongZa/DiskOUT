@@ -1,13 +1,13 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "New Year Party": {
+    "2027 Happy newyear Character Package": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "New Year Party" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "새해 파티" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "新年パーティー" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "新年派对" } }
+        "en": { "stringUnit": { "state": "translated", "value": "2027 Happy newyear Character Package" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "2027 Happy newyear 캐릭터패키지" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "2027 Happy newyear キャラクターパッケージ" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "2027 Happy newyear 角色包" } }
       }
     },
     "Love & Chocolate": {
@@ -6959,6 +6959,15 @@
             "value": "已试用"
           }
         }
+      }
+    },
+    "%@ · 10 designs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%@ · 10 designs" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "%@ · 10종" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "%@（全10種）" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%@（共 10 款）" } }
       }
     },
     "%@: 10 New Characters!": {

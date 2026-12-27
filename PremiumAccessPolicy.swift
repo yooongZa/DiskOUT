@@ -40,7 +40,7 @@ enum CharacterPack: String, CaseIterable, Codable {
         case .baseMotion: return String(localized: "Basic Character Premium Motion Pack")
         case .halloween: return String(localized: "2026 Halloween")
         case .christmas: return String(localized: "2026 Christmas")
-        case .newYear2027: return String(localized: "New Year Party")
+        case .newYear2027: return String(localized: "2027 Happy newyear Character Package")
         case .valentine2027: return String(localized: "Love & Chocolate")
         case .easter2027: return String(localized: "Easter Egg Hunt")
         case .cherry2027: return String(localized: "Cherry Blossom")

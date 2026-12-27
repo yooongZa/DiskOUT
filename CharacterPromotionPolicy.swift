@@ -44,7 +44,12 @@ struct CharacterLaunchCampaign: Equatable {
         return [halloween2026, christmas2026].first { $0.pack == pack }
     }
     var pack: CharacterPack { collection.paidPack! }
-    var releaseTitle: String { String(localized: "\(collection.title): 10 New Characters!") }
+    var releaseTitle: String {
+        if pack == .newYear2027 {
+            return String(localized: "\(collection.title) · 10 designs")
+        }
+        return String(localized: "\(collection.title): 10 New Characters!")
+    }
 }
 
 enum CharacterTrialStatus: Equatable {

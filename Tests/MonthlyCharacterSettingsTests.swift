@@ -9,6 +9,18 @@ import AppKit
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let january = CharacterPack.newYear2027, february = CharacterPack.valentine2027
+        let januaryNames = [
+            "en": "2027 Happy newyear Character Package",
+            "ko": "2027 Happy newyear 캐릭터패키지",
+            "ja": "2027 Happy newyear キャラクターパッケージ",
+            "zh-Hans": "2027 Happy newyear 角色包"
+        ]
+        let language = Bundle.main.preferredLocalizations.first ?? "en"
+        precondition(january.rawValue == "newyear_2027" && january.title == januaryNames[language])
+        let januaryCampaign = CharacterLaunchCampaign.campaign(for: january)!
+        let countLabels = ["en": " · 10 designs", "ko": " · 10종", "ja": "（全10種）", "zh-Hans": "（共 10 款）"]
+        precondition(januaryCampaign.releaseTitle == january.title + countLabels[language]!)
+        precondition(CharacterCollection.monthly(january).accessibilityTitle(for: 3).contains(january.title))
         if let path = ProcessInfo.processInfo.environment["DISKOUT_MONTHLY_CALENDAR"] {
             checkWorkerCalendar(path)
         }
@@ -80,12 +92,14 @@ import AppKit
         date = newYear.trialStart
         layout()
         press(january.title)
+        precondition(visible(view).compactMap { $0 as? NSTextField }.contains { $0.stringValue == january.title })
         // In Simplified Chinese the preview shortcut also contains the entire start-button title.
         precondition(store.activePack(at: date) == .christmas && button(String(localized: "Try for Free"), exact: true) == nil)
         press(String(localized: "End Trial"))
         precondition(button(String(localized: "Buy Pack…")) == nil)
         press(String(localized: "Try for Free"))
         precondition(store.activePack(at: date) == january && store.expiration == newYear.saleStart)
+        precondition(view.appliedStatusLabel.stringValue.contains(january.title))
         date = newYear.saleStart
         precondition(store.expireTrial(at: date))
         layout()
@@ -100,6 +114,11 @@ import AppKit
         date = start
         layout()
         precondition(button(january.title) != nil && button(february.title) != nil)
+        let sale = button(january.title)!, trial = button(february.title)!
+        let saleFrame = view.convert(sale.bounds, from: sale)
+        let trialFrame = view.convert(trial.bounds, from: trial)
+        precondition(saleFrame.minX >= -1 && trialFrame.maxX <= UI.settingsContentWidth + 1)
+        precondition(saleFrame.maxX <= trialFrame.minX && abs(saleFrame.midY - trialFrame.midY) < 1)
         checkMonthlyTitles()
         press(february.title)
         precondition(checkouts.isEmpty && store.activePack(at: date) == nil)
@@ -152,13 +171,20 @@ import AppKit
     }
 
     private static func checkMonthlyTitles() {
-        for pack in CharacterPack.monthly2027 {
-            let titles = [String(localized: "\(pack.title) · Free Trial"),
-                          String(localized: "\(pack.title) · This Month")]
-            for title in titles {
-                let button = NSButton(title: title, target: nil, action: nil)
-                button.bezelStyle = .roundRect; button.controlSize = .small
-                precondition(button.fittingSize.width <= (UI.settingsContentWidth - UI.rowSpacing) / 2, title)
+        func width(_ title: String) -> CGFloat {
+            let button = NSButton(title: title, target: nil, action: nil)
+            button.bezelStyle = .roundRect; button.controlSize = .small
+            return button.fittingSize.width
+        }
+        // Only a month's sale and the following month's trial can appear together.
+        let packs = CharacterPack.monthly2027
+        for (index, pack) in packs.enumerated() {
+            let trial = String(localized: "\(pack.title) · Free Trial")
+            let sale = String(localized: "\(pack.title) · This Month")
+            precondition(max(width(sale), width(trial)) <= UI.settingsContentWidth, pack.title)
+            if index + 1 < packs.count {
+                let next = String(localized: "\(packs[index + 1].title) · Free Trial")
+                precondition(width(sale) + UI.rowSpacing + width(next) <= UI.settingsContentWidth, sale + " / " + next)
             }
         }
     }
