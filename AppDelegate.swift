@@ -88,12 +88,41 @@ private final class DriveMenuItemPayload: NSObject {
     let url: URL
     let displayName: String
 
-    let identity: ManualDiskIdentity?
+    private(set) var identity: ManualDiskIdentity?
 
     init(url: URL, displayName: String, identity: ManualDiskIdentity?) {
         self.identity = identity
         self.url = url
         self.displayName = displayName
+    }
+
+    func bindIfPending(_ resolved: ManualDiskIdentity) {
+        if identity == nil { identity = resolved }
+    }
+}
+
+/// One mount, including its connection generation. Only the main thread mutates
+/// presentation state. A new mount gets a new instance even if its path is reused.
+private final class MenuVolume {
+    // DA can identify a mounted child before its parent. Complete once on the
+    // inventory queue, without replacing this mount or restarting its reads.
+    let identification = StickyAsyncEvidence<SleepDiskIdentity>()
+    var identity: SleepDiskIdentity? { identification.snapshot() }
+    let bsd: String
+    let readTimeMachine: () -> Bool
+    var isTimeMachine: Bool?
+    var physicalDisks: Set<String> = []
+    var capacity: (free: String, usage: String?)?
+    var loading = false
+    var checkingBackup = false
+    weak var item: NSMenuItem?
+    weak var inspectItem: NSMenuItem?
+    var observingIdentity = false
+
+    init(identity: SleepDiskIdentity?, bsd: String, readTimeMachine: @escaping () -> Bool) {
+        if let identity { identification.finishOnce(identity) }
+        self.bsd = bsd
+        self.readTimeMachine = readTimeMachine
     }
 }
 
@@ -214,7 +243,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             characterPromotionObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
                 if name == NSWorkspace.willSleepNotification { self.characterPromotionSystemAwake = false }
-                if name == NSWorkspace.didWakeNotification { self.characterPromotionSystemAwake = true }
+                if name == NSWorkspace.didWakeNotification {
+                    self.characterPromotionSystemAwake = true
+                    self.billingController?.reconcileLease()
+                }
                 if name == NSWorkspace.screensDidSleepNotification { self.characterPromotionDisplayAwake = false }
                 if name == NSWorkspace.screensDidWakeNotification { self.characterPromotionDisplayAwake = true }
                 if name == NSWorkspace.willSleepNotification || name == NSWorkspace.screensDidSleepNotification {
@@ -233,7 +265,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         for name in [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange] {
             characterPromotionObservers.append(NotificationCenter.default.addObserver(
                 forName: name, object: nil, queue: .main
-            ) { [weak self] _ in self?.reconcileCharacterTrial(forceCalendarRefresh: true) })
+            ) { [weak self] _ in
+                self?.billingController?.reconcileLease()
+                self?.reconcileCharacterTrial(forceCalendarRefresh: true)
+            })
         }
         reconcileCharacterTrial()
     }
@@ -328,7 +363,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if !enabled { dismissCharacterAnnouncement() }
     }
     private var billingController: PaddleBillingController?
-    private let lifecycleTelemetryController = AppLifecycleTelemetryController.live()
+    private let hadPreferencesAtLaunch: Bool
+    private var lifecycleTelemetryController: AppLifecycleTelemetryController?
+    private var earlyAcquisitionURL: URL?
+    private var earlyUpdateMarker: (source: AppLifecycleBuild, target: AppLifecycleBuild, date: Date)?
     private var pendingPremiumRefreshCallback = false
     private var isTerminating = false
     private var isPurchaseInProgress = false
@@ -387,6 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var languageRelaunchReadyObserver: NSObjectProtocol?
     private var languageRelaunchTimeoutWorkItem: DispatchWorkItem?
     private var languageRelaunchCandidate: NSRunningApplication?
+    private var languagePredecessorObserver: NSKeyValueObservation?
     private var lastEjectAt: Date = .distantPast
     /// 마지막 추출 결과 symbol (wake 후 복원용). nil 이면 default ⏏ 표시.
     private var lastResultSymbol: String?
@@ -515,17 +554,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// 동기 표시할 수 없어 캐싱. launch / menu 열 때 background refresh.
     private var lastKnownNotificationStatus: UNAuthorizationStatus = .notDetermined
     /// 알림 권한을 launch 시가 아니라 "첫 알림 직전"에 1회 요청하기 위한 가드.
+    private let notificationAuthorizationLock = NSLock()
     private var didRequestNotificationAuthorization = false
     /// 현재 쓰기/읽기 I/O 가 진행 중인 외장 **물리** whole-disk BSD 집합 (예: ["disk7","disk8"]).
     /// `DiskIOMonitor` 가 갱신. 메뉴에서 각 볼륨의 backing 물리 디스크와 교집합으로 "이 디스크가
     /// 쓰는 중/읽는 중" 을 판정. main thread 에서만 접근.
     private var writingPhysicalBSDs: Set<String> = []
     private var readingPhysicalBSDs: Set<String> = []
+    private var openMenuDrives: [ExternalDrive] = []
     /// 외장 어딘가에 읽기/쓰기가 진행 중인지 — 메뉴바 숫자 옆 systemBlue `●` + tooltip 표시 여부.
     /// (읽기·쓰기 모두 "분리하면 작업 깨짐" 이므로 닷은 동일, 종류 구분은 tooltip 문구로.)
     private var isDiskActive: Bool { !writingPhysicalBSDs.isEmpty || !readingPhysicalBSDs.isEmpty }
 
     // MARK: - Lifecycle
+
+    init(hadPreferencesAtLaunch: Bool = true) {
+        self.hadPreferencesAtLaunch = hadPreferencesAtLaunch
+        super.init()
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Register before didFinishLaunching so a custom URL that cold-launches this LSUIElement
@@ -540,10 +586,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-
-        // Capture this before migrations, Sparkle, or billing can create persistent state. A
-        // telemetry rollout on an existing installation must not masquerade as a first install.
-        let priorAppStateExists = lifecycleTelemetryController.priorAppStateExists()
 
         // Resolve the legacy lid-only preference before any sleep callback or Settings view can
         // read either modern key. Doing both values in one pass removes getter-order dependence.
@@ -599,17 +641,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             }
         }
         configureSSDMountDeferral()
-        DAInventory.shared.onExternalMediaObserved = { [weak self] volumeBSD, target in
-            guard let self else { return }
-            // Capture the episode at the DA event, before hopping to main. Opening/reclosing the
-            // lid in the meantime must not turn an old event into a new eject authorization.
-            let generation = self.currentClosedLidGeneration()
-            let enabled = LidCloseEject.allowsEject
-            DispatchQueue.main.async { [weak self] in
-                self?.externalMediaObserved(volumeBSD, target: target,
-                                             observedLidGeneration: generation, enabled: enabled)
-            }
-        }
+        configureLidReconnectObservation()
         DAInventory.shared.start()
         startClosedLidRecovery()
         // 외장 쓰기 활동 표시 — 모니터 폴링은 updateMountedDriveCount 가 외장 유무로 start/stop.
@@ -625,7 +657,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         // launch 시 초기 1회 — DA hook 이 enumeration 중 트리거하지만, DA 가 끝내 ready
         // 안 되는 환경 대비 안전망.
         scheduleMountedDriveCountRefresh(after: 0.7)
-        installHotkey()
         log.notice("EjectDrives launched")
 
         // 크래시 사후 수확 — macOS 가 적어둔 `.ips` 중 새 것만 스캔·스크럽·전송. 절대 launch 를 막지 않음
@@ -645,7 +676,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
         // 언어 변경으로 띄운 새 인스턴스만 고유 token 을 돌려준다. 기존 인스턴스는 이 신호를
         // 받은 뒤에만 종료하므로 open 접수만 성공하고 실제 launch 가 실패하는 경우에도 유지된다.
-        if let token = AppLanguageRelaunch.token(in: CommandLine.arguments) {
+        let arguments = CommandLine.arguments
+        if let token = AppLanguageRelaunch.token(in: arguments) {
+            // The prior app keeps its hotkeys and file lock until it receives this token.
+            // Observe the original process before posting so even a fast exit is handled.
+            if let pid = AppLanguageRelaunch.predecessorPID(in: arguments),
+               let predecessor = NSRunningApplication(processIdentifier: pid),
+               predecessor.bundleIdentifier == Bundle.main.bundleIdentifier {
+                languagePredecessorObserver = predecessor.observe(\.isTerminated, options: [.initial, .new]) {
+                    [weak self, predecessor] _, _ in
+                    guard predecessor.isTerminated else { return }
+                    DispatchQueue.main.async {
+                        guard let self, self.languagePredecessorObserver != nil else { return }
+                        self.startExclusiveServices()
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + AppLanguageRelaunch.predecessorTimeout) { [weak self] in
+                    guard let self, self.languagePredecessorObserver != nil else { return }
+                    if predecessor.isTerminated {
+                        self.startExclusiveServices()
+                    } else {
+                        // A lost ready notification must leave only the original app running.
+                        self.languagePredecessorObserver = nil
+                        log.error("Language relaunch predecessor still running; closing candidate")
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
             DistributedNotificationCenter.default().postNotificationName(
                 AppLanguageRelaunch.readyNotification,
                 object: nil,
@@ -653,28 +710,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 deliverImmediately: true
             )
             log.notice("Language relaunch ready: \(token, privacy: .public)")
+            if languagePredecessorObserver != nil { return }
+        }
+        startExclusiveServices()
+    }
+
+    private func startExclusiveServices() {
+        guard !isTerminating, lifecycleTelemetryController == nil else { return }
+        languagePredecessorObserver = nil
+        let controller = AppLifecycleTelemetryController.live()
+        lifecycleTelemetryController = controller
+        installHotkey()
+        if let url = earlyAcquisitionURL {
+            earlyAcquisitionURL = nil
+            _ = controller.acceptAcquisitionURL(url)
         }
 
         // Reaching this boundary means the menu-bar app completed its normal startup setup.
         // Telemetry is persisted before its best-effort send and cannot block the launch path.
         if let currentBuild = AppLifecycleTelemetryController.currentBuild() {
-            lifecycleTelemetryController.recordSuccessfulLaunch(
+            controller.recordSuccessfulLaunch(
                 current: currentBuild,
-                priorAppStateExists: priorAppStateExists
+                priorAppStateExists: hadPreferencesAtLaunch || Bundle.main.bundleIdentifier == nil
             )
+        }
+        if let marker = earlyUpdateMarker {
+            earlyUpdateMarker = nil
+            controller.markPendingUpdate(source: marker.source, target: marker.target, now: marker.date)
         }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard !isTerminating else { return }
+        billingController?.reconcileLease()
         reconcileCharacterTrial()
-        lifecycleTelemetryController.flush()
+        lifecycleTelemetryController?.flush()
         settingsWindowController?.refreshExternalState()
         billingController?.refreshAfterReturningFromCheckout()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         isTerminating = true
+        languagePredecessorObserver = nil
         lidRecoveryWrites.sync {}
         globalHotkeys.invalidate()
         dismissCharacterAnnouncement()
@@ -695,7 +772,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         clearCopiedRecoveryCodeIfUnchanged()
         statusCharacterAnimator.invalidate()
         billingController?.stop()
-        lifecycleTelemetryController.stop()
+        lifecycleTelemetryController?.stop()
+        lifecycleTelemetryController = nil
         NSAppleEventManager.shared().removeEventHandler(
             forEventClass: AEEventClass(kInternetEventClass),
             andEventID: AEEventID(kAEGetURL)
@@ -714,7 +792,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         guard !isTerminating,
               let rawURL = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
               let url = URL(string: rawURL) else { return }
-        if lifecycleTelemetryController.acceptAcquisitionURL(url) { return }
+        if let controller = lifecycleTelemetryController {
+            if controller.acceptAcquisitionURL(url) { return }
+        } else if AppLaunchAcquisition.token(from: url) != nil {
+            if earlyAcquisitionURL == nil { earlyAcquisitionURL = url }
+            return
+        }
         guard PremiumRefreshCallbackPolicy.accepts(url) else {
             log.error("Rejected malformed application callback")
             return
@@ -1046,18 +1129,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         guard !recoveryCode.isEmpty else { return }
         isRestoringPurchase = true
         settingsWindowController?.refreshExternalState()
-        billingController.restorePurchase(using: recoveryCode) { [weak self] success in
+        billingController.restorePurchase(using: recoveryCode) { [weak self] outcome in
             guard let self else { return }
             self.isRestoringPurchase = false
             self.settingsWindowController?.refreshExternalState()
             guard self.canPresentBillingUI else { return }
 
             let result = NSAlert()
-            if success {
+            switch outcome {
+            case .restored:
                 result.alertStyle = .informational
                 result.messageText = String(localized: "Premium Was Restored")
                 result.informativeText = String(localized: "Premium has moved to this Mac. The previous Mac will lose access when it next checks online.")
-            } else {
+            case .refreshed:
+                result.alertStyle = .informational
+                result.messageText = String(localized: "Restore Status")
+                result.informativeText = String(localized: "Purchased packs are available in Character settings.")
+            case .unconfirmed:
+                result.alertStyle = .informational
+                result.messageText = String(localized: "Restore Status")
+                result.informativeText = String(localized: "No active pack could be confirmed for this recovery code. Check your packs in Settings → Characters.")
+            case .failed:
                 result.alertStyle = .warning
                 result.messageText = String(localized: "Couldn’t Restore Purchase")
                 result.informativeText = String(localized: "Check the recovery code and internet connection, then try again.")
@@ -1197,18 +1289,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        // 권한 상태 background refresh — 결과는 다음번 메뉴 열 때 반영.
-        if SettingsStore.notificationsEnabled {
-            UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
-                DispatchQueue.main.async {
-                    self?.lastKnownNotificationStatus = settings.authorizationStatus
-                }
-            }
-        }
-        // DA 인벤토리가 떠 있으면 동기 즉시 로드 (<1ms) 로 한 번만 populate.
-        // async 경로는 placeholder 행을 그렸다가 메뉴가 열린 채 다시 채우는데, macOS 26 의
-        // 메뉴 창은 항목이 줄어도 높이를 반납하지 않아 종료 아래 빈 한 칸이 남는다.
-        if let snapshot = DiskMenuSnapshotCache.currentIfInstant() {
+        if SettingsStore.notificationsEnabled { refreshNotificationAuthorizationStatus() }
+        // Display-only snapshots never probe a filesystem or enter the policy cache.
+        if let snapshot = DiskMenuSnapshot.loadFromDA(displayOnly: true) {
             populateMenu(menu, snapshot: snapshot, isRefreshing: false)
             return
         }
@@ -1216,7 +1299,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         // 도착하면 다시 채운다. 이쪽은 메뉴가 커지는 방향이라 빈 칸 잔상이 없다.
         let state = DiskMenuSnapshotCache.currentForMenu { [weak self, weak menu] snapshot in
             guard let self, let menu else { return }
-            self.populateMenu(menu, snapshot: snapshot, isRefreshing: false)
+            self.populateMenu(menu, snapshot: DiskMenuSnapshot.loadFromDA(displayOnly: true) ?? snapshot,
+                              isRefreshing: false)
         }
         populateMenu(menu, snapshot: state.snapshot, isRefreshing: state.isRefreshing)
     }
@@ -1236,13 +1320,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         LoginItem.openSystemSettings()
     }
 
-    private func capacityDetail(forVolumeURL url: URL) -> (free: String, usage: String?)? {
+    private static func capacityDetail(forVolumeURL url: URL) -> (free: String, usage: String?)? {
         let keys: Set<URLResourceKey> = [.volumeTotalCapacityKey, .volumeAvailableCapacityKey]
         guard let values = try? url.resourceValues(forKeys: keys),
               let available = values.volumeAvailableCapacity else { return nil }
+        return formattedCapacity(available: available, total: values.volumeTotalCapacity)
+    }
+
+    private static func formattedCapacity(available: Int, total: Int?) -> (free: String, usage: String?) {
         let freeStr = ByteCountFormatter.string(fromByteCount: Int64(available), countStyle: .file)
         let free = String(localized: "\(freeStr) free")
-        guard let total = values.volumeTotalCapacity, total > 0 else { return (free, nil) }
+        guard let total, total > 0 else { return (free, nil) }
         let used = max(0, min(100, Int((Double(total - available) / Double(total) * 100).rounded())))
         let percent = "\(used)%"
         return (free, String(localized: "\(freeStr) free · \(percent) used"))
@@ -1276,6 +1364,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let isComplete: Bool
 
         static let unresolved = PhysicalWholeDiskResolution(disks: [], isComplete: false)
+    }
+
+    fileprivate static func protectionStores(for wholeBSD: String) -> Set<String>? {
+        let resolution = physicalWholeDiskResolution(bsd: wholeBSD)
+        return resolution.isComplete && !resolution.disks.isEmpty ? resolution.disks : nil
     }
 
     /// 볼륨의 backing 물리 whole-disk BSD 집합. IOService plane 에서 볼륨 IOMedia 의 부모 방향으로
@@ -1332,6 +1425,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             if IORegistryEntryGetParentIterator(e, kIOServicePlane, &pit) == KERN_SUCCESS {
                 var p = IOIteratorNext(pit)
                 while p != IO_OBJECT_NULL { parents.append(p); p = IOIteratorNext(pit) }
+                // A partial parent list cannot establish that two volumes are independent.
+                if IOIteratorIsValid(pit) == 0 { isComplete = false }
                 IOObjectRelease(pit)
             } else {
                 isComplete = false
@@ -1355,21 +1450,108 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     /// 주어진 볼륨의 읽기/쓰기 활동 — backing 물리 디스크와 모니터 보고 집합의 교집합.
-    /// 메뉴 표시(닷 + tooltip)용. 닷은 writing||reading, tooltip 은 종류별 문구.
-    private func volumeActivity(_ url: URL) -> (writing: Bool, reading: Bool) {
-        let wEmpty = writingPhysicalBSDs.isEmpty
-        let rEmpty = readingPhysicalBSDs.isEmpty
-        guard !wEmpty || !rEmpty else { return (false, false) }
-        let disks = physicalWholeDisks(forVolumeURL: url)
-        let writing = !wEmpty && !disks.isDisjoint(with: writingPhysicalBSDs)
-        let reading = !rEmpty && !disks.isDisjoint(with: readingPhysicalBSDs)
-        return (writing, reading)
+    private func menuPresentation(_ drive: ExternalDrive)
+        -> (icon: NSImage?, status: String?, free: String?, active: Bool, help: String) {
+        let volume = drive.menuVolume
+        let backup = volume?.isTimeMachine ?? drive.isTimeMachine
+        let status = backup ? "Time Machine" :
+            (ExcludedVolumes.isExcluded(drive.volumeUUID) ? String(localized: "auto-eject excluded") : nil)
+        let icon = menuSymbol(backup ? "clock.arrow.circlepath" : drive.kind.symbolName, fallback: "externaldrive")
+        let disks = volume?.physicalDisks ?? []
+        let writing = !disks.isDisjoint(with: writingPhysicalBSDs)
+        let reading = !disks.isDisjoint(with: readingPhysicalBSDs)
+        let detail = volume?.capacity
+        let actionHint = String(localized: "Click to open in Finder. Right-click or Control-click to eject.")
+        let help = [drive.name, status, detail?.usage ?? detail?.free,
+                    activityTooltip(writing: writing, reading: reading), actionHint]
+            .compactMap { $0 }.joined(separator: "\n")
+        return (icon, status, detail?.free, writing || reading, help)
+    }
+
+    private func updateMenuRow(_ drive: ExternalDrive) {
+        guard let item = drive.menuVolume?.item, item.menu != nil,
+              let row = item.view as? MountedDriveMenuRow else { return }
+        let info = menuPresentation(drive)
+        row.update(name: drive.name, icon: info.icon, status: info.status,
+                   freeSpace: info.free, active: info.active, help: info.help)
+        item.toolTip = info.help
+        item.setAccessibilityHelp(info.help)
+    }
+
+    private func refreshMenuVolume(_ drive: ExternalDrive, item: NSMenuItem, inspectItem: NSMenuItem) {
+        guard let volume = drive.menuVolume else { return }
+        // Reopening the menu while the filesystem stalls only changes the receiving row.
+        volume.item = item
+        volume.inspectItem = inspectItem
+        if !item.isEnabled && !volume.observingIdentity {
+            volume.observingIdentity = true
+            volume.identification.observe { [weak self, weak volume] identity in
+                DispatchQueue.main.async {
+                    guard let self, let volume, DAInventory.shared.isCurrentMenuVolume(volume),
+                          let item = volume.item, item.menu != nil,
+                          let row = item.view as? MountedDriveMenuRow,
+                          let payload = item.representedObject as? DriveMenuItemPayload else { return }
+                    payload.bindIfPending(self.manualIdentity(identity))
+                    item.action = #selector(self.openDriveMenuItem(_:))
+                    item.isEnabled = true
+                    row.enableActions()
+                    volume.inspectItem?.isEnabled = true
+                }
+            }
+        }
+        guard !volume.loading else { return }
+        volume.loading = true
+        refreshBackupStatus(drive)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let disks = Self.physicalWholeDiskResolution(bsd: volume.bsd).disks
+            DispatchQueue.main.async {
+                guard DAInventory.shared.isCurrentMenuVolume(volume) else { return }
+                volume.physicalDisks = disks
+                self?.updateMenuRow(drive)
+            }
+            let detail = Self.capacityDetail(forVolumeURL: drive.url)
+            DispatchQueue.main.async {
+                volume.loading = false
+                guard DAInventory.shared.isCurrentMenuVolume(volume) else { return }
+                volume.capacity = detail
+                self?.updateMenuRow(drive)
+            }
+        }
+    }
+
+    // The menu and the activity monitor share one marker lookup per mount.
+    // Automatic eject decisions still check protection at submission time.
+    private func refreshBackupStatus(_ drive: ExternalDrive) {
+        guard let volume = drive.menuVolume, !volume.checkingBackup else { return }
+        volume.checkingBackup = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let backup = volume.readTimeMachine()
+            DispatchQueue.main.async {
+                volume.checkingBackup = false
+                guard let self, DAInventory.shared.isCurrentMenuVolume(volume) else { return }
+                volume.isTimeMachine = backup
+                if backup { self.autoExcludeNewTimeMachineDisk(drive) }
+                self.updateMenuRow(drive)
+            }
+        }
+    }
+
+    private func menuIdentity(for drive: ExternalDrive) -> ManualDiskIdentity? {
+        return drive.menuVolume?.identity.map(manualIdentity)
+    }
+
+    private func manualIdentity(_ identity: SleepDiskIdentity) -> ManualDiskIdentity {
+        return ManualDiskIdentity(session: diskIdentitySession, wholeDiskBSD: identity.wholeDiskBSD,
+                                  generation: identity.generation, mediaRegistryEntryID: identity.mediaRegistryEntryID)
     }
 
     /// 주어진 볼륨이 지금 쓰기 중인지 — eject 가드용(쓰기 중 분리는 손상 위험, 읽기는 제외).
-    private func isWritingVolume(_ url: URL) -> Bool {
-        guard !writingPhysicalBSDs.isEmpty else { return false }
-        return !physicalWholeDisks(forVolumeURL: url).isDisjoint(with: writingPhysicalBSDs)
+    private func isWritingVolume(_ physicalDisks: Set<String>) -> Bool {
+        !physicalDisks.isDisjoint(with: writingPhysicalBSDs)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        openMenuDrives.removeAll()
     }
 
     private func populateMenu(_ menu: NSMenu, snapshot: DiskMenuSnapshot, isRefreshing: Bool) {
@@ -1437,6 +1619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             menu.addItem(item)
         }
         let drives = snapshot.drives
+        openMenuDrives = isRefreshing ? [] : drives
 
         if isRefreshing {
             let updating = NSMenuItem(title: String(localized: "Updating Disk Status…"),
@@ -1459,25 +1642,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             empty.isEnabled = false
             menu.addItem(empty)
         } else {
-            // Time Machine 디스크 첫 등장 시 자동으로 ExcludedVolumes 에 추가 + 1회 알림.
-            // 사용자가 모르는 사이 백업 디스크가 자동 추출되어 백업 사이클 깨지는 사고 방지.
-            autoExcludeNewTimeMachineDisks(drives)
+            for drive in drives where drive.isTimeMachine { autoExcludeNewTimeMachineDisk(drive) }
 
             let inspect = NSMenuItem(title: String(localized: "Apps Using Drives"), action: nil, keyEquivalent: "")
             let volumes = NSMenu(title: inspect.title)
             volumes.autoenablesItems = false
             let nameCounts = Dictionary(grouping: drives, by: \.name)
             for drive in drives {
-                let status = drive.isTimeMachine ? "Time Machine" :
-                    (ExcludedVolumes.isExcluded(drive.volumeUUID) ? String(localized: "auto-eject excluded") : nil)
-                let detail = capacityDetail(forVolumeURL: drive.url)
-                let activity = volumeActivity(drive.url)
-                let actionHint = String(localized: "Click to open in Finder. Right-click or Control-click to eject.")
-                let help = [drive.name, status, detail?.usage ?? detail?.free,
-                            activityTooltip(writing: activity.writing, reading: activity.reading), actionHint]
-                    .compactMap { $0 }.joined(separator: "\n")
+                let info = menuPresentation(drive)
                 let payload = DriveMenuItemPayload(url: drive.url, displayName: drive.name,
-                                                   identity: capturedManualIdentity(at: drive.url.path))
+                                                   identity: menuIdentity(for: drive))
                 let label = nameCounts[drive.name]?.count == 1 ? drive.name : drive.url.path
                 let inspectDrive = NSMenuItem(title: label, action: #selector(inspectDriveApps(_:)), keyEquivalent: "")
                 inspectDrive.target = self
@@ -1487,17 +1661,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 let item = NSMenuItem(title: drive.name, action: #selector(openDriveMenuItem(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = payload
-                item.isEnabled = !isRefreshing
-                let icon = menuSymbol(drive.isTimeMachine ? "clock.arrow.circlepath" : drive.kind.symbolName,
-                                      fallback: "externaldrive")
-                item.view = MountedDriveMenuRow(name: drive.name, icon: icon, status: status,
-                    freeSpace: detail?.free, active: activity.writing || activity.reading, help: help,
-                    enabled: !isRefreshing) { [weak self] action in
+                item.isEnabled = !isRefreshing && payload.identity != nil
+                if !item.isEnabled { item.action = nil }
+                item.view = MountedDriveMenuRow(name: drive.name, icon: info.icon, status: info.status,
+                    freeSpace: info.free, active: info.active, help: info.help,
+                    enabled: item.isEnabled) { [weak self] action in
                         self?.performDriveMenuAction(action, payload: payload)
                     }
-                item.toolTip = help
-                item.setAccessibilityHelp(help)
+                item.toolTip = info.help
+                item.setAccessibilityHelp(info.help)
                 menu.addItem(item)
+                if !isRefreshing { refreshMenuVolume(drive, item: item, inspectItem: inspectDrive) }
             }
             menu.addItem(NSMenuItem.separator())
             inspect.submenu = volumes
@@ -1724,6 +1898,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// 새 인스턴스가 applicationDidFinishLaunching 까지 도달했다는 token 응답을 확인한 뒤 종료한다.
     /// open 실패/non-zero/timeout 에서는 현재 앱을 유지하고 사용자가 즉시 재시도할 수 있게 한다.
     func relaunchApplicationForLanguageChange() {
+        guard languagePredecessorObserver == nil, !isTerminating else { return }
         let token = UUID().uuidString
         guard languageRelaunchAttempt.begin(token: token) else {
             log.notice("Language relaunch already in progress")
@@ -1746,7 +1921,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
         configuration.activates = false
-        configuration.arguments = [AppLanguageRelaunch.tokenArgument, token]
+        configuration.arguments = AppLanguageRelaunch.arguments(token: token)
         NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { [weak self] application, error in
             DispatchQueue.main.async {
                 self?.handleLanguageRelaunchOpenCompletion(application: application,
@@ -1759,7 +1934,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             self?.failLanguageRelaunchIfCurrent(token: token, reason: "ready timeout")
         }
         languageRelaunchTimeoutWorkItem = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: timeout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + AppLanguageRelaunch.readyTimeout, execute: timeout)
     }
 
     private func handleLanguageRelaunchOpenCompletion(application: NSRunningApplication?,
@@ -1782,6 +1957,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     private func completeLanguageRelaunchIfCurrent(token: String) {
+        // A stalled main queue may deliver a stale ready signal before its queued timeout.
+        guard languageRelaunchAttempt.canAcceptReady(token: token) else { return }
         guard languageRelaunchAttempt.finishIfCurrent(token: token) else { return }
         log.notice("Language relaunch acknowledged: \(token, privacy: .public)")
         acceptedLanguageRelaunchToken = token
@@ -1845,17 +2022,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     /// Time Machine 디스크 처음 등장 시 자동으로 ExcludedVolumes 에 등록 + 1회 알림.
     /// 자동 보호는 제외 목록과 별개로 적용한다.
-    private func autoExcludeNewTimeMachineDisks(_ drives: [ExternalDrive]) {
-        for drive in drives where drive.isTimeMachine {
-            guard let uuid = drive.volumeUUID else { continue }
-            if TimeMachineNotified.wasNotified(uuid) { continue }
-            ExcludedVolumes.add(uuid)
-            TimeMachineNotified.markNotified(uuid)
-            log.notice("Auto-excluded Time Machine disk: \(drive.name, privacy: .public) uuid=\(uuid, privacy: .public)")
-            notify(title: String(localized: "Time Machine drive protected"),
-                   body: String(localized: "DiskOUT protects the Time Machine drive “\(drive.name)” from automatic ejection. You can eject it manually from the menu."),
-                   archived: true)
-        }
+    private func autoExcludeNewTimeMachineDisk(_ drive: ExternalDrive) {
+        guard let uuid = drive.volumeUUID else { return }
+        if TimeMachineNotified.wasNotified(uuid) { return }
+        ExcludedVolumes.add(uuid)
+        TimeMachineNotified.markNotified(uuid)
+        log.notice("Auto-excluded Time Machine disk: \(drive.name, privacy: .public) uuid=\(uuid, privacy: .public)")
+        notify(title: String(localized: "Time Machine drive protected"),
+               body: String(localized: "DiskOUT protects the Time Machine drive “\(drive.name)” from automatic ejection. You can eject it manually from the menu."),
+               archived: true)
     }
 
     // MARK: - Status Icon Feedback (단축키/추출 시각 피드백)
@@ -2035,7 +2210,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// RAID/합성(APFS) 볼륨은 합성 컨테이너의 whole-disk 로 잡혀 자연스럽게 1개.
     /// statfs 가 전부 실패하는 비정상 케이스에선 volume 수로 폴백.
     private static func mountedExternalDeviceCount(drives: [ExternalDrive]) -> Int {
-        let devices = Set(drives.compactMap { $0.wholeDiskBSDName })
+        let devices = Set(drives.compactMap { drive in
+            if let volume = drive.menuVolume { return BSDName.wholeDisk(from: volume.bsd) }
+            return drive.wholeDiskBSDName
+        })
         return devices.isEmpty ? drives.count : devices.count
     }
 
@@ -2071,6 +2249,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         guard writingPhysicalBSDs != writing || readingPhysicalBSDs != reading else { return }
         writingPhysicalBSDs = writing
         readingPhysicalBSDs = reading
+        for drive in openMenuDrives {
+            guard let volume = drive.menuVolume, DAInventory.shared.isCurrentMenuVolume(volume) else { continue }
+            updateMenuRow(drive)
+        }
         if lastResultSymbol == nil, !isTransientStatusIconVisible {
             applyCountTitle()
         }
@@ -2085,7 +2267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             guard let self else { return }
             let drives: [ExternalDrive]
             let inventoryRevision: UInt64?
-            if let snap = DAInventory.shared.snapshot() {
+            if let snap = DAInventory.shared.snapshot(displayOnly: true) {
                 drives = snap.drives
                 inventoryRevision = snap.revision
             } else {
@@ -2098,7 +2280,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             // APFS synthesized volume과 RAID도 기존 parent-walk 매핑을 재사용한다.
             // 하나라도 매핑이 불확실하면 nil로 전달해 기존 IORegistry 감지 동작을 보존한다.
             let resolutions: [Set<String>?] = drives.map { drive in
-                let resolution = self.physicalWholeDiskResolution(forVolumeURL: drive.url)
+                let resolution = drive.menuVolume.map { Self.physicalWholeDiskResolution(bsd: $0.bsd) }
+                    ?? self.physicalWholeDiskResolution(forVolumeURL: drive.url)
                 return resolution.isComplete ? resolution.disks : nil
             }
             // DA가 아직 ready가 아닌 fallback snapshot은 revision 검증이 불가능하므로
@@ -2118,11 +2301,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     mountedPhysicalBSDs,
                     inventoryRevision: inventoryRevision
                 )
-                // Time Machine 디스크 자동 제외를 '메뉴 열기' 와 분리해 DA 인벤토리 변경(mount /
-                // unmount / launch / wake)마다 선제 등록한다. 메뉴를 한 번도 안 열고 슬립해도 TM
-                // 보호가 동작 (idempotent — TimeMachineNotified 가 중복 알림/재등록 차단).
-                self.autoExcludeNewTimeMachineDisks(drives)
                 self.updateMountedDriveCount(count)
+                // Start monitoring even if a backup drive is still reading markers.
+                // Cold-start fallback drives already include the result.
+                for drive in drives {
+                    if inventoryRevision != nil { self.refreshBackupStatus(drive) }
+                    else if drive.isTimeMachine { self.autoExcludeNewTimeMachineDisk(drive) }
+                }
             }
         }
     }
@@ -2260,10 +2445,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             guard let self else { return }
             let report = expected.matches(self.capturedManualIdentity(at: path))
                 ? LsofInspector.report(volumePath: path) : nil
+            let stillCurrent = report != nil && expected.matches(self.capturedManualIdentity(at: path))
             DispatchQueue.main.async { [weak window, weak sender] in
                 guard let window, window === self.inspectionWindow, window.isVisible,
                       let sender, sender === self.inspectionRefresh else { return }
-                if let report, expected.matches(self.capturedManualIdentity(at: path)) {
+                if let report, stillCurrent {
                     text.string = report
                     sender.isEnabled = true
                 } else {
@@ -2279,20 +2465,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         performDriveMenuAction(.openInFinder, payload: payload)
     }
 
+    /// Call from a worker, even for URL resolution. Only deliver the result on main.
+    private static func openDriveInFinder(_ url: URL, completion: @escaping (Bool) -> Void) {
+        NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration()) { app, error in
+            let opened = app != nil && error == nil
+            DispatchQueue.main.async { completion(opened) }
+        }
+    }
+
     private func performDriveMenuAction(_ action: DriveMenuAction, payload: DriveMenuItemPayload) {
         let url = payload.url
         let name = payload.displayName
+        let expected = payload.identity
         DriveMenuActionExecutor.perform(
             action: action,
-            openInFinder: {
-                let opened = NSWorkspace.shared.open(url)
-                if opened {
-                    log.info("OPENINFINDER done: \(name, privacy: .public) at \(url.path, privacy: .public)")
+            openInFinder: { [weak self] completion in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    guard let expected,
+                          expected.matches(self?.capturedManualIdentity(at: url.path)) else {
+                        DispatchQueue.main.async { completion(false) }
+                        return
+                    }
+                    Self.openDriveInFinder(url) { opened in
+                        if opened { log.info("OPENINFINDER done: \(name, privacy: .public) at \(url.path, privacy: .public)") }
+                        completion(opened)
+                    }
                 }
-                return opened
             },
             eject: { [weak self] in
-                self?.startManualEject(url: url, name: name, expected: payload.identity)
+                self?.startManualEject(url: url, name: name, expected: expected)
             },
             notifyOpenFailure: { [weak self] in
                 guard let self else { return }
@@ -2310,8 +2511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         guard DAInventory.shared.isCurrentPhysicalGeneration(SleepRemountTarget(
             wholeDiskBSD: identity.wholeDiskBSD, physicalGeneration: identity.generation,
             mediaRegistryEntryID: identity.mediaRegistryEntryID)) else { return nil }
-        return ManualDiskIdentity(session: diskIdentitySession, wholeDiskBSD: identity.wholeDiskBSD,
-            generation: identity.generation, mediaRegistryEntryID: identity.mediaRegistryEntryID)
+        return manualIdentity(identity)
     }
 
     private func setManualOperationStatus(_ title: String?, detail: String? = nil) {
@@ -2551,18 +2751,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             if outcome == .absent { notifyMissingTarget() }
             finishManualDiskCommand(context)
         }
-        guard let expected, expected.matches(capturedManualIdentity(at: url.path)) else {
-            finishWithoutEject(.absent)
-            return
-        }
-        func confirmCurrentWrite() -> Bool {
-            !isWritingVolume(url) || confirmEjectWhileWriting(title: String(localized: "\"\(name)\" is being written to"))
-        }
+        guard let expected else { finishWithoutEject(.absent); return }
         guard !forceRequested || (recovery != nil && appsToQuit.isEmpty && SettingsStore.manualForceEnabled)
         else { finishWithoutEject(.canceled); return }
-        guard forceRequested || !appsToQuit.isEmpty || confirmCurrentWrite() else { finishWithoutEject(.canceled); return }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
+
+        // Resolve the selected disk on a worker. Only the most recent write sample
+        // and the user's confirmation belong on the main thread.
+        let worker = DispatchQueue.global(qos: .userInitiated)
+        func validateTarget(checkWrites: Bool, then proceed: @escaping () -> Void) {
+            worker.async {
+                guard expected.matches(self.capturedManualIdentity(at: url.path)) else {
+                    DispatchQueue.main.async { finishWithoutEject(.absent) }
+                    return
+                }
+                guard checkWrites else { proceed(); return }
+                let disks = self.physicalWholeDisks(forVolumeURL: url)
+                DispatchQueue.main.async {
+                    guard !self.isWritingVolume(disks) ||
+                        self.confirmEjectWhileWriting(title: String(localized: "\"\(name)\" is being written to"))
+                    else { finishWithoutEject(.canceled); return }
+                    worker.async { proceed() }
+                }
+            }
+        }
+        validateTarget(checkWrites: !forceRequested && appsToQuit.isEmpty) {
             guard expected.matches(self.capturedManualIdentity(at: url.path)) else {
                 DispatchQueue.main.async { finishWithoutEject(.absent) }
                 return
@@ -2585,35 +2797,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 }
             }
             // Quitting an app can take seconds. Recheck writes and identity after that wait.
-            DispatchQueue.main.async {
-                guard expected.matches(self.capturedManualIdentity(at: url.path)) else {
-                    finishWithoutEject(.absent)
-                    return
+            validateTarget(checkWrites: !appsToQuit.isEmpty) {
+                let outcome = self.manualWholeDiskUnmount(volumePath: url.path,
+                    expectedIdentity: expected, manualResults: context.results,
+                    manualRecovery: recovery.map { .init(target: $0, forceIfBusy: forceRequested) })
+                if outcome != .pending {
+                    context.results.record(key: url.path, name: name, outcome: outcome)
                 }
-                guard appsToQuit.isEmpty || confirmCurrentWrite() else {
-                    finishWithoutEject(.canceled)
-                    return
-                }
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let outcome = self.manualWholeDiskUnmount(volumePath: url.path,
-                        expectedIdentity: expected, manualResults: context.results,
-                        manualRecovery: recovery.map { .init(target: $0, forceIfBusy: forceRequested) })
-                    if outcome != .pending {
-                        context.results.record(key: url.path, name: name, outcome: outcome)
+                DiskMenuSnapshotCache.invalidate()
+                DispatchQueue.main.async {
+                    let latest = context.results.snapshot.first?.outcome ?? outcome
+                    self.setPersistentIcon(symbol: latest.succeeded ? "checkmark.circle.fill" :
+                        (latest == .pending ? "ellipsis.circle.fill" : "exclamationmark.circle.fill"))
+                    if latest == .absent {
+                        notifyMissingTarget()
+                    } else {
+                        self.notify(title: latest.title, body: name,
+                            archived: latest == .failed, kind: latest.succeeded ? .success : (latest == .failed ? .failure : .info))
                     }
-                    DiskMenuSnapshotCache.invalidate()
-                    DispatchQueue.main.async {
-                        let latest = context.results.snapshot.first?.outcome ?? outcome
-                        self.setPersistentIcon(symbol: latest.succeeded ? "checkmark.circle.fill" :
-                            (latest == .pending ? "ellipsis.circle.fill" : "exclamationmark.circle.fill"))
-                        if latest == .absent {
-                            notifyMissingTarget()
-                        } else {
-                            self.notify(title: latest.title, body: name,
-                                archived: latest == .failed, kind: latest.succeeded ? .success : (latest == .failed ? .failure : .info))
-                        }
-                        self.finishManualDiskCommand(context)
-                    }
+                    self.finishManualDiskCommand(context)
                 }
             }
         }
@@ -3760,20 +3962,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     private static func filterAutoEjectExclusions(_ candidates: [AutomaticEjectCandidate]) -> (kept: [AutomaticEjectCandidate], skipped: Int, blocked: [AutomaticEjectCandidate]) {
-        let policyInputs = candidates.map { candidate -> SleepProtectionCandidate in
-            let physicalID: String?
-            if let identity = candidate.identity {
-                physicalID = "\(identity.wholeDiskBSD)#\(identity.generation)#\(identity.mediaRegistryEntryID)"
-            } else {
-                physicalID = candidate.drive.wholeDiskBSDName.flatMap { $0.isEmpty ? nil : $0 }
-            }
-            return SleepProtectionCandidate(physicalDiskID: physicalID,
-                                            isEjectTarget: candidate.isEjectTarget,
-                                            isProtected: isAutomaticEjectProtected(candidate))
+        let policyInputs = candidates.map { candidate in
+            SleepProtectionCandidate(physicalDiskID: candidate.identity?.wholeDiskBSD ?? candidate.drive.wholeDiskBSDName,
+                                     isEjectTarget: candidate.isEjectTarget,
+                                     isProtected: isAutomaticEjectProtected(candidate))
         }
-        let decision = SleepProtectionPolicy.evaluate(policyInputs)
-        if policyInputs.contains(where: { $0.isProtected && $0.physicalDiskID == nil }) {
-            log.error("automatic eject skipped all targets because a protected volume has unresolved physical identity")
+        let decision = SleepProtectionPolicy.evaluate(policyInputs, backingDisks: protectionStores)
+        if !decision.blockedTargetIndices.isEmpty {
+            log.error("automatic eject blocked targets with unresolved physical protection")
         }
         let kept = candidates.indices.compactMap {
             decision.allowedTargetIndices.contains($0) ? candidates[$0] : nil
@@ -3787,13 +3983,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// No disk command is issued by this phase. A handle on an image filesystem
     /// will not appear in lsof on its backing volume, even when mounted beneath it.
     private func manualBatchHolds(in snapshot: SleepAutomaticInventorySnapshot, scope: ManualBatchScope,
-                                  deadline: Date) -> [String: ManualDiskOutcome] {
+                                  retryWholes: Set<String>?, deadline: Date) -> [String: ManualDiskOutcome] {
         let first = DiskIOMonitor.shared.manualSample()
+        // A retry can name only one partition, but every volume on its backing SSD can
+        // hold it open. Do not spend the lsof budget on unrelated, already handled drives.
+        let mappings = snapshot.volumes.map { physicalWholeDiskResolution(forVolumeURL: $0.drive.url) }
+        let inspected: [Int]
+        if let retryWholes {
+            guard mappings.allSatisfy({ $0.isComplete && !$0.disks.isEmpty }) else {
+                return Dictionary(uniqueKeysWithValues: retryWholes.map { ($0, .unchecked) })
+            }
+            let stores = Set(snapshot.volumes.indices.filter {
+                retryWholes.contains(snapshot.volumes[$0].identity.wholeDiskBSD)
+            }.flatMap { mappings[$0].disks })
+            inspected = snapshot.volumes.indices.filter { !mappings[$0].disks.isDisjoint(with: stores) }
+        } else {
+            inspected = Array(snapshot.volumes.indices)
+        }
         let images = DiskImages.inventory()
-        var observations = snapshot.volumes.map { volume -> ManualVolumeUse in
+        var observations = inspected.map { index -> ManualVolumeUse in
+            let volume = snapshot.volumes[index]
             let drive = volume.drive
             let path = drive.url.path
-            let mapping = physicalWholeDiskResolution(forVolumeURL: drive.url)
+            let mapping = mappings[index]
             let protected = ExcludedVolumes.isExcluded(drive.volumeUUID) || drive.isTimeMachine
             let use: ManualDiskOutcome?
             if scope == .quick && protected {
@@ -3817,7 +4029,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         // Its mount point may live elsewhere and need not change the host's DA siblings.
         if observations.contains(where: { $0.use == nil && !(scope == .quick && $0.protected) }) {
             let currentImages = DiskImages.inventory()
-            for (index, volume) in snapshot.volumes.enumerated() where observations[index].use == nil {
+            for (index, source) in inspected.enumerated() where observations[index].use == nil {
+                let volume = snapshot.volumes[source]
                 if let currentImages {
                     if !currentImages.attached(to: volume.drive.url.path).isEmpty {
                         observations[index].use = .attachedImage
@@ -3865,9 +4078,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     }
 
     @discardableResult
-    private func ejectInventory(_ selectedVolumePaths: Set<String>? = nil) -> SleepAutomaticInventorySnapshot? {
+    private func ejectInventory(_ selectedVolumePaths: Set<String>? = nil,
+                                forLid: Bool = false) -> SleepAutomaticInventorySnapshot? {
         DAInventory.shared.automaticSleepVolumeSnapshot(
-            selectedVolumePaths: selectedVolumePaths
+            selectedVolumePaths: selectedVolumePaths, forLid: forLid
         )
     }
 
@@ -3910,7 +4124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
         let operationDeadline = deadline ?? Date().addingTimeInterval(24)
         let listStarted = Date()
-        guard let sleepSnapshot = ejectInventory(selectedVolumePaths) else {
+        // Scope the submission below, never the safety inventory for a failed-only batch.
+        guard let sleepSnapshot = ejectInventory(retryTargets == nil ? selectedVolumePaths : nil,
+                                                 forLid: trigger == .lidClose) else {
             for target in retryTargets ?? [] {
                 manualResults?.rememberEjectTarget(target)
                 manualResults?.record(key: target.path, name: target.name, outcome: .failed)
@@ -4192,7 +4408,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             return manualResults?.batchScope
         }()
         if let scope = safeScope, !requests.isEmpty {
-            let holds = manualBatchHolds(in: sleepSnapshot, scope: scope, deadline: operationDeadline)
+            let retryWholes = retryTargets.map { _ in Set(requests.compactMap(\.wholeDiskBSD)) }
+            let holds = manualBatchHolds(in: sleepSnapshot, scope: scope,
+                                         retryWholes: retryWholes, deadline: operationDeadline)
             requests.removeAll { request in
                 let reason: ManualDiskOutcome?
                 if let whole = request.wholeDiskBSD { reason = holds[whole] } else { reason = .unchecked }
@@ -4414,6 +4632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 }
                 return SleepDAUnmountPreparation(
                     requestKey: request.key,
+                    isSingleManualEject: false,
                     volumePath: request.representativeVolumePath ?? "-",
                     wholeDiskBSDName: request.wholeDiskBSD,
                     expectedGeneration: request.physicalGeneration,
@@ -4453,6 +4672,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let group = DispatchGroup()
         let parallelQueue = DispatchQueue(label: "com.yongza.ejectdrives.sleep.parallel",
                                           attributes: .concurrent)
+        // A refresh/retry gets its own inventory. Workers still submit and wait independently.
+        let lidBatch: DAInventory.LidUnmountBatch? = {
+            guard case .established = mode, trigger == .lidClose else { return nil }
+            return DAInventory.LidUnmountBatch()
+        }()
 
         for request in requests {
             let names = labelsByRequest[request.key] ?? request.targets.map(\.name)
@@ -4557,6 +4781,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 }
                 let result = self.unmountRequestForSleep(volumePath: volumePath,
                                                          requestKey: request.key,
+                                                         isSingleManualEject: expectedManualIdentity != nil,
                                                          wholeDiskBSDName: request.wholeDiskBSD,
                                                          expectedGeneration: request.physicalGeneration,
                                                          expectedMediaRegistryEntryID: request.mediaRegistryEntryID,
@@ -4569,6 +4794,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                                                          deadline: operationDeadline,
                                                          manualStartedAtNanoseconds: manualAttemptStartedAtNanoseconds,
                                                          preparedNormalRequest: preparedNormalRequest,
+                                                         lidBatch: lidBatch,
                                                          submissionAuthorizer: submissionAuthorizer,
                                                          allowTimeoutForce: trigger == .lidClose,
                                                          onNormalBusy: rememberRefusal,
@@ -4859,6 +5085,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     private func unmountRequestForSleep(volumePath: String,
                                         requestKey: SleepUnmountGroupKey,
+                                        isSingleManualEject: Bool = false,
                                         wholeDiskBSDName: String?,
                                         expectedGeneration: UInt64?,
                                         expectedMediaRegistryEntryID: UInt64?,
@@ -4871,6 +5098,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                                         deadline: Date,
                                         manualStartedAtNanoseconds: UInt64? = nil,
                                         preparedNormalRequest: PreparedSleepDAUnmount? = nil,
+                                        lidBatch: DAInventory.LidUnmountBatch? = nil,
                                         submissionAuthorizer: SleepDAUnmountSubmissionAuthorizer? = nil,
                                         allowTimeoutForce: Bool = true,
                                         onNormalBusy: (() -> Void)? = nil,
@@ -4924,22 +5152,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                     // This closure runs on DAInventory's serial queue at the join/submission
                     // boundary. Any normal callback already ahead of it has therefore updated the
                     // coordinator and invalidates this destructive request before it can start.
-                    guard coordinator.terminalSnapshot() == nil,
-                          forceClaimed || coordinator.claimForceSubmission() else {
-                        return .denied("DA normal Whole completed before Force submission")
+                    var didSubmit = false
+                    func approved() {
+                        guard !didSubmit, coordinator.terminalSnapshot() == nil,
+                              forceClaimed || coordinator.claimForceSubmission() else { return }
+                        forceClaimed = true
+                        didSubmit = true
+                        submission()
                     }
-                    forceClaimed = true
                     if let submissionAuthorizer {
-                        return submissionAuthorizer(requestWasForced, submission)
+                        if case let .denied(reason) = submissionAuthorizer(requestWasForced, approved) {
+                            return .denied(reason)
+                        }
+                    } else {
+                        approved()
                     }
-                    submission()
-                    return .submitted
+                    return didSubmit ? .submitted : .denied("DA normal Whole completed before Force submission")
                 }
             } else {
                 requestAuthorizer = submissionAuthorizer
             }
             return DAInventory.shared.unmountForSleep(
                 volumePath: volumePath,
+                isSingleManualEject: isSingleManualEject,
                 wholeDiskBSDName: wholeDiskBSDName,
                 expectedGeneration: expectedGeneration,
                 expectedMediaRegistryEntryID: expectedMediaRegistryEntryID,
@@ -4952,6 +5187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 submissionDeadline: deadline,
                 operationID: operation,
                 context: context,
+                lidBatch: lidBatch,
                 submissionAuthorizer: requestAuthorizer
             )
         }
@@ -5420,12 +5656,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                         context.results.record(key: key, name: name, outcome: outcome)
                         DiskMenuSnapshotCache.invalidate()
                         if outcome == .mounted, openInFinder, let target {
-                            DispatchQueue.main.async {
+                            DispatchQueue.global(qos: .userInitiated).async {
+                                let reportFailure = {
+                                    self.notify(title: String(localized: "Couldn't open \(name) in Finder"),
+                                                body: localizedOperationFailure(), kind: .failure)
+                                }
                                 let paths = DAInventory.shared.mountedPaths(for: target)
-                                if let path = paths.sorted().first,
-                                   NSWorkspace.shared.open(URL(fileURLWithPath: path)) { return }
-                                self.notify(title: String(localized: "Couldn't open \(name) in Finder"),
-                                            body: localizedOperationFailure(), kind: .failure)
+                                guard let path = paths.sorted().first else {
+                                    DispatchQueue.main.async { reportFailure() }
+                                    return
+                                }
+                                Self.openDriveInFinder(URL(fileURLWithPath: path, isDirectory: true)) { opened in
+                                    if !opened { reportFailure() }
+                                }
                             }
                         }
                         group.leave()
@@ -5959,7 +6202,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 inventoryRefreshPending: lidBoundaryState.refreshPending,
                 hasRunFreshBoundaryInventory: hasRunFreshBoundaryInventory,
                 lastAttemptSucceeded: succeeded,
-                retryAlreadyStarted: retryAlreadyStarted
+                retryAlreadyStarted: retryAlreadyStarted,
+                lidBoundaryExpired: boundaryTrigger == .lidClose &&
+                    (currentLidGeneration == nil || !LidCloseEject.allowsEject)
             )
 
             switch action {
@@ -5985,23 +6230,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 )
 
             case .refreshInventory:
-                let next: SleepEjectTask
-                if let currentLidGeneration,
-                   let lidTask = self.startLidGenerationRefreshIfNeeded(
-                    generation: currentLidGeneration,
-                    forceRefresh: true,
-                    reason: "powerSleepRefresh",
-                    forceClaims: boundaryForceClaims,
-                    deadline: deadline
-                   ) {
-                    next = lidTask
+                let next: SleepEjectTask?
+                if let currentLidGeneration {
+                    next = self.startLidGenerationRefreshIfNeeded(
+                        generation: currentLidGeneration,
+                        forceRefresh: true,
+                        reason: "powerSleepRefresh",
+                        forceClaims: boundaryForceClaims,
+                        deadline: deadline
+                    )
                 } else {
                     next = self.startSleepEjectIfNeeded(reason: "powerSleepRefresh",
                                                         trigger: boundaryTrigger,
                                                         forceClaims: boundaryForceClaims,
                                                         deadline: deadline)
                 }
-                guard next.operationID != task.operationID else {
+                guard let next, next.operationID != task.operationID else {
                     self.finishPowerBoundaryEjectChain(
                         completion: completion,
                         notificationID: powerNotificationID,
@@ -6097,7 +6341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                                                     deadline: Date) -> SleepEjectTask? {
         lidTransitionGate.lock()
         defer { lidTransitionGate.unlock() }
-        guard currentClosedLidGeneration() == generation else { return nil }
+        guard LidCloseEject.allowsEject, currentClosedLidGeneration() == generation else { return nil }
         return startSleepEjectIfNeeded(reason: reason,
                                        trigger: trigger,
                                        lidGeneration: generation,
@@ -6199,11 +6443,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         return sleepEpisodeCoordinator.lidGeneration
     }
 
+    private func configureLidReconnectObservation() {
+        DAInventory.shared.onExternalMediaObserved = { [weak self] volumeBSD, target, episode in
+            // A changed description must never move a connection to a later lid episode.
+            let enabled = episode != nil && episode == self?.currentClosedLidGeneration()
+                && LidCloseEject.allowsEject
+            DispatchQueue.main.async { [weak self] in
+                self?.externalMediaObserved(volumeBSD, target: target,
+                                            observedLidGeneration: episode, enabled: enabled)
+            }
+        }
+    }
+
     private func externalMediaObserved(_ volumeBSD: String?,
                                        target: SleepRemountTarget,
                                        observedLidGeneration: UInt64?,
                                        enabled: Bool) {
-        guard !AutoEjectPause.isPaused else { return }
+        // Remember the connection and its mounted volumes even when ejection is paused.
+        let enabled = enabled && LidCloseEject.allowsEject
+            && observedLidGeneration == currentClosedLidGeneration()
         lidReconnectCoordinator.observeConnection(target, closedLidGeneration: observedLidGeneration,
                                                     enabled: enabled)
         guard let volumeBSD, lidReconnectCoordinator.observeMountedVolume(
@@ -6780,6 +7038,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                                          reconnectBatch: LidReconnectBatch? = nil,
                                          lidGeneration: UInt64? = nil) -> Bool {
         let generation = reconnectBatch?.lidGeneration ?? lidGeneration
+        if trigger == .lidClose && generation == nil { return true }
         if let generation, currentClosedLidGeneration() != generation {
             return true
         }
@@ -6795,7 +7054,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         log.info("cycle \(operation, privacy: .public) EJECT(sleep) START")
 
         // 외장 라이브러리 앱 자동 종료 (Music / Photos) — 옵션 ON 시 추출 직전.
-        if LibraryAppManagement.enabled && hasLibraryEjectTarget(automatic: true) {
+        if LibraryAppManagement.enabled && (!lidCaused || LibraryAppHandler.hasRunningLibraryApp)
+            && hasLibraryEjectTarget(automatic: true) {
             let quitStarted = Date()
             LibraryAppHandler.quitLibraryApps()
             log.info("cycle \(operation, privacy: .public) EJECT(sleep) library apps quit complete elapsed=\(self.elapsedText(since: quitStarted), privacy: .public)s")
@@ -7533,11 +7793,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     /// 알림 권한을 맥락 기반으로 1회 요청 — 첫 알림을 보낼 때. launch 시 무조건 요청하는 안티패턴 대체.
     /// `requestAuthorization` 은 최초 1회만 실제 프롬프트, 이후엔 결정값만 반환 (재호출 안전).
     private func ensureNotificationAuthorizationRequested() {
-        guard !didRequestNotificationAuthorization else { return }
-        didRequestNotificationAuthorization = true
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { granted, error in
+        guard claimNotificationAuthorizationRequest() else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { [weak self] granted, error in
             log.notice("contextual notification auth: granted=\(granted, privacy: .public) error=\(error?.localizedDescription ?? "nil", privacy: .public)")
+            self?.refreshNotificationAuthorizationStatus()
         }
+    }
+
+    private func refreshNotificationAuthorizationStatus() {
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            DispatchQueue.main.async { self?.lastKnownNotificationStatus = settings.authorizationStatus }
+        }
+    }
+
+    private func claimNotificationAuthorizationRequest() -> Bool {
+        notificationAuthorizationLock.lock()
+        defer { notificationAuthorizationLock.unlock() }
+        guard !didRequestNotificationAuthorization else { return false }
+        didRequestNotificationAuthorization = true
+        return true
     }
 
     /// archived=true 면 알림 센터에 보관 (사후 확인 가치 있는 negative event 등),
@@ -7644,6 +7918,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     // MARK: - Exclusive global shortcuts
 
     private func installHotkey() {
+        guard !isTerminating, lifecycleTelemetryController != nil else { return }
         // Repair all three assignments together. Eject keeps startup priority, then Mount, then
         // the optional Eject and Sleep shortcut; no action can become unreachable.
         let normalized = SettingsShortcutConflictPolicy.normalized(
@@ -7856,6 +8131,7 @@ private typealias SleepDAUnmountSubmissionAuthorizer =
 
 private struct SleepDAUnmountPreparation {
     let requestKey: SleepUnmountGroupKey
+    let isSingleManualEject: Bool
     let volumePath: String
     let wholeDiskBSDName: String?
     let expectedGeneration: UInt64?
@@ -7869,9 +8145,49 @@ private struct SleepDAUnmountPreparation {
     let operationID: String
     let context: String
     let submissionAuthorizer: SleepDAUnmountSubmissionAuthorizer?
+
+    /// Runs on the DA queue inside the caller's approval boundary. Joining and the
+    /// permission fallback reuse the original claim and never enter this path.
+    func authorizeNewRequest(_ submit: () -> Void) -> SleepDAUnmountSubmissionAuthorization {
+        var submitted = false
+        var denial = "DA unmount authorizer did not submit the request"
+        func approved() {
+            guard !submitted else { return }
+            if force {
+                guard let forceClaimLedger, forceClaimLedger.claimForce(for: requestKey) else {
+                    denial = "Missing or already consumed Whole|Force claim"
+                    return
+                }
+            }
+            submitted = true
+            submit()
+        }
+        if let submissionAuthorizer {
+            if case let .denied(reason) = submissionAuthorizer(force, approved), !submitted {
+                return .denied(reason)
+            }
+        } else {
+            approved()
+        }
+        return submitted ? .submitted : .denied(denial)
+    }
+}
+
+// Value identities only. No DA object or mutable inventory state leaves the queue for open().
+private struct SleepMountPin: Hashable {
+    let bsd: String
+    let path: String
+    let volumeUUID: String?
+    let mediaID: UInt64?
+}
+
+private struct SleepPinnedMounts {
+    let identities: Set<SleepMountPin>
+    let handles: [FileHandle]
 }
 
 private enum PreparedSleepDAUnmount {
+    case needsPins([SleepMountPin])
     case request(PendingSleepDAUnmount)
     /// Final checks passed, but the public DA request is held until every item in the forced batch
     /// has completed the same checks on the serial DA queue.
@@ -8381,6 +8697,7 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
     private var libraryAppToggle: NSButton!
     private var announcementToggle: NSButton!
     private let excludedDiskRows = NSStackView()
+    private var exclusionTargets: [NSButton: ExternalDrive] = [:]
     private let advancedDiskOptions = NSStackView()
     private let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: UI.settingsPaneWidth, height: 1))
     private var notificationsToggle: NSButton!
@@ -8704,15 +9021,12 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
 
     func refreshExcludedDisks() {
         guard window?.toolbar?.selectedItemIdentifier == Pane.disks.identifier else { return }
-        if let snapshot = DiskMenuSnapshotCache.currentIfInstant() {
-            showExcludedDisks(snapshot)
-        } else {
-            let result = DiskMenuSnapshotCache.currentForMenu { [weak self] in self?.showExcludedDisks($0) }
-            showExcludedDisks(result.snapshot, refreshing: result.isRefreshing)
-        }
+        let result = DiskMenuSnapshotCache.currentForMenu { [weak self] in self?.showExcludedDisks($0) }
+        showExcludedDisks(result.snapshot, refreshing: result.isRefreshing)
     }
 
     private func showExcludedDisks(_ snapshot: DiskMenuSnapshot, refreshing: Bool = false) {
+        exclusionTargets.removeAll()
         for row in excludedDiskRows.arrangedSubviews { row.removeFromSuperview() }
         for drive in snapshot.drives {
             guard let uuid = drive.volumeUUID else { continue }
@@ -8724,6 +9038,8 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
             button.widthAnchor.constraint(lessThanOrEqualToConstant: UI.settingsContentWidth).isActive = true
             button.state = drive.isTimeMachine || ExcludedVolumes.isExcluded(uuid) ? .on : .off
             button.isEnabled = !drive.isTimeMachine && !refreshing && snapshot.refreshError == nil
+                && DAInventory.shared.isCurrentExclusionTarget(drive)
+            exclusionTargets[button] = drive
             excludedDiskRows.addArrangedSubview(button)
         }
         if refreshing || snapshot.refreshError != nil || excludedDiskRows.arrangedSubviews.isEmpty {
@@ -8743,7 +9059,13 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
     }
 
     @objc private func changeExcludedDisk(_ sender: NSButton) {
-        guard let uuid = sender.identifier?.rawValue else { return }
+        guard sender.isEnabled, let drive = exclusionTargets[sender], let uuid = drive.volumeUUID else { return }
+        // DA may already have replaced the device while its UI notification is queued.
+        guard DAInventory.shared.isCurrentExclusionTarget(drive) else {
+            DiskMenuSnapshotCache.invalidate()
+            refreshExcludedDisks()
+            return
+        }
         ExcludedVolumes.setExcluded(sender.state == .on, for: uuid)
         for case let button as NSButton in excludedDiskRows.arrangedSubviews
             where button.isEnabled && button.identifier == sender.identifier {
@@ -10298,10 +10620,8 @@ private struct DiskMenuSnapshot {
     let createdAt: Date
     let refreshError: String?
 
-    /// DA 인벤토리 경로 — 준비돼 있으면 즉시 (<1ms, in-memory 복사) 반환, 미준비면 nil.
-    /// menuWillOpen 의 동기 즉시 로드 경로가 직접 호출 (placeholder 행 생략용 — 그쪽 주석 참조).
-    static func loadFromDA() -> DiskMenuSnapshot? {
-        guard let inv = DAInventory.shared.snapshot() else { return nil }
+    static func loadFromDA(displayOnly: Bool = false) -> DiskMenuSnapshot? {
+        guard let inv = DAInventory.shared.snapshot(displayOnly: displayOnly) else { return nil }
         log.info("DiskMenuSnapshot.load: DA drives=\(inv.drives.map { $0.name }, privacy: .public) unmounted=\(inv.unmounted.map { $0.displayName }, privacy: .public)")
         return DiskMenuSnapshot(drives: sortedForMenu(inv.drives),
                                 unmounted: sortedForMenu(inv.unmounted),
@@ -10342,7 +10662,14 @@ private struct DiskMenuSnapshot {
 
         let elapsed = Date().timeIntervalSince(started)
         log.info("DiskMenuSnapshot.load: diskutil \(String(format: "%.3f", elapsed), privacy: .public)s drives=\(drives.map { $0.name }, privacy: .public) unmounted=\(unmounted.map { $0.displayName }, privacy: .public) refreshError=\(refreshError ?? "-", privacy: .public)")
-        return DiskMenuSnapshot(drives: sortedForMenu(drives),
+        // This cold-start fallback runs on a worker. Bind each row before publishing it,
+        // even if Disk Arbitration has not finished the initial enumeration.
+        let bound = drives.map { drive -> ExternalDrive in
+            var row = drive
+            row.menuVolume = DAInventory.shared.resolveMenuVolume(for: drive)
+            return row
+        }
+        return DiskMenuSnapshot(drives: sortedForMenu(bound),
                                 unmounted: sortedForMenu(unmounted),
                                 createdAt: Date(),
                                 refreshError: refreshError)
@@ -10483,7 +10810,17 @@ private enum DiskMenuSnapshotCache {
         lock.unlock()
         if !completions.isEmpty {
             DispatchQueue.main.async {
+                // Invalidation can happen during the read or while this delivery
+                // waits on main. Never enable a previous device's checkboxes.
                 lock.lock()
+                guard published?.inventoryGeneration == inventoryGeneration else {
+                    refreshCompletions.append(contentsOf: completions)
+                    let retry = refreshing ? nil : beginRead()
+                    refreshing = true
+                    lock.unlock()
+                    if let retry { refreshAsync(retry) }
+                    return
+                }
                 let latest = cached ?? snapshot
                 lock.unlock()
                 for completion in completions { completion(latest) }
@@ -10521,6 +10858,7 @@ struct ExternalDrive {
     let volumeUUID: String?
     /// Time Machine 백업 디스크인지 여부. 자동 추출 default 제외 대상.
     let isTimeMachine: Bool
+    fileprivate var menuVolume: MenuVolume? = nil
 
     fileprivate static func list(fromExternalDiskList diskList: DiskUtilExternalList) -> MountedExternalDrives {
         let fm = FileManager.default
@@ -10801,7 +11139,7 @@ private enum DAInventoryChange {
 private final class DAInventory {
     static let shared = DAInventory()
 
-    private struct DiskInfo {
+    fileprivate struct DiskInfo {
         let bsd: String
         let wholeDiskBSD: String
         let mediaRegistryEntryID: UInt64?
@@ -10814,6 +11152,7 @@ private final class DAInventory {
         let volumeName: String?
         let volumeUUID: String?
         let mediaContent: String?
+        var menuVolume: MenuVolume? = nil
 
         var mountedVolume: (url: URL, name: String, isEjectTarget: Bool)? {
             guard let path = mountPath, !path.isEmpty else { return nil }
@@ -10853,23 +11192,54 @@ private final class DAInventory {
     /// A force request may be submitted while its normal Whole request is still pending after the
     /// two-second watchdog. Keep both exact requests until their real callback/disconnect terminal.
     private var pendingSleepUnmounts: [SleepDAPhysicalToken: [PendingSleepDAUnmount]] = [:]
-    private var pendingWakeMounts: [SleepDAPhysicalToken: PendingSleepDAMount] = [:]
+
+    /// One lid batch, read and written only on the serial DA queue. Never share a protection
+    /// verdict, a force preparation, or an inventory from a previous eject attempt.
+    final class LidUnmountBatch {
+        fileprivate var entries: [MountedDiskScope.Entry] = []
+        fileprivate var revision: UInt64?
+        fileprivate var mounted: [String: DiskInfo]?
+        fileprivate var wholeIDs: [String: UInt64] = [:]
+        fileprivate var backing: [String: (store: String, id: UInt64)] = [:]
+    }
+    // The command gate serializes new submissions. Reading the pending flag on
+    // main must not drain the whole DA queue while another disk is responding.
+    private var mountPending = false
+    private var pendingWakeMounts: [SleepDAPhysicalToken: PendingSleepDAMount] = [:] {
+        didSet {
+            lock.lock()
+            mountPending = !pendingWakeMounts.isEmpty
+            lock.unlock()
+        }
+    }
     /// mounted activity/count에 영향을 주는 인벤토리가 바뀔 때마다 호출.
     /// **DA 큐에서 호출됨** — consumer 가 main hop + debounce 처리할 것.
     /// unmounted entry의 count와 무관한 description 변경에는 호출하지 않는다.
     var onInventoryChanged: ((DAInventoryChange) -> Void)?
     /// Reports connection identity even before mounting, independently of the cache delta. This
     /// distinguishes hotplug from manually mounting a disk that was already connected while open.
-    /// Mounted volume BSD is nil for an unmounted description. Consumer dedupes both identities.
-    var onExternalMediaObserved: ((String?, SleepRemountTarget) -> Void)?
+    /// The episode belongs to the connection, not to the latest description of its volume.
+    var onExternalMediaObserved: ((String?, SleepRemountTarget, UInt64?) -> Void)?
 
     // DA queue only. Learn layouts from mounted volumes so the approval callback never needs
     // to mount a disk to discover Time Machine markers. Unknown layouts take the existing path.
-    private struct SSDLayout: Equatable {
+    private struct MountedSSDLeaf: Equatable {
+        let bsd: String
+        let wholeBSD: String
+        let generation: UInt64
+        let wholeID: UInt64
+        let mediaID: UInt64
+        let path: String
+    }
+    private struct SSDLayout {
         var media = Set<String>()
         var volumes = Set<String>()
+        // Connection-specific evidence is used only to avoid relearning a mounted layout.
+        // On reconnect, approval always walks the live tree and compares its UUIDs.
+        var learned: [String: MountedSSDLeaf] = [:]
     }
     private var knownSSDLayouts: [String: SSDLayout] = [:]
+    private var startupMediaIDs: Set<UInt64>?
     private var connectionLidEpisodes: [String: UInt64] = [:]
     var closedLidEpisode: (() -> UInt64?)?
     var deferReconnectMount: ((SleepRemountTarget, UInt64) -> Bool)?
@@ -10883,12 +11253,29 @@ private final class DAInventory {
             || (info.mountPath != nil && (
                 previous?.wholeDiskBSD != info.wholeDiskBSD
                     || previous?.mediaRegistryEntryID != info.mediaRegistryEntryID
+                    || previous?.volumeUUID != info.volumeUUID
+                    || previous?.volumeName != info.volumeName
                     || previous?.isInternal != info.isInternal
                     || previous?.isRemovable != info.isRemovable
                     || previous?.isEjectable != info.isEjectable
                     || previous?.busProtocol != info.busProtocol
             ))
-        disks[info.bsd] = info
+        var stored = info
+        if info.mountPath != nil {
+            let identity = physicalGenerations[info.wholeDiskBSD].flatMap { generation in
+                physicalRegistryEntryIDs[info.wholeDiskBSD].map {
+                    SleepDiskIdentity(wholeDiskBSD: info.wholeDiskBSD, generation: generation, mediaRegistryEntryID: $0)
+                }
+            }
+            if !changed, let existing = previous?.menuVolume,
+               existing.identity == identity || (existing.identity == nil && info.mediaRegistryEntryID != nil) {
+                if let identity { existing.identification.finishOnce(identity) }
+                stored.menuVolume = existing
+            } else {
+                stored.menuVolume = MenuVolume(identity: identity, bsd: info.bsd) { info.isTimeMachine }
+            }
+        }
+        disks[info.bsd] = stored
         if changed {
             inventoryRevision &+= 1
         }
@@ -10902,6 +11289,9 @@ private final class DAInventory {
 
     private func startOnQueue() {
         guard session == nil else { return }
+        // DA reports existing and newly attached disks through the same appeared callback.
+        // Take the baseline before registering, independently of the menu's ready flag.
+        startupMediaIDs = Self.currentMediaIDs()
         guard let s = DASessionCreate(kCFAllocatorDefault) else {
             log.error("DAInventory: DASessionCreate failed")
             return
@@ -10981,6 +11371,7 @@ private final class DAInventory {
     }
 
     private func markReady() {
+        if startupMediaIDs == nil { startupMediaIDs = Self.currentMediaIDs() }
         lock.lock()
         let count = disks.count
         let mounted = disks.values.filter { $0.mountPath != nil }.count
@@ -10995,9 +11386,10 @@ private final class DAInventory {
 
     private func handleAppearedOrChanged(disk: DADisk, kind: String) {
         guard let info = parseDescription(disk: disk) else { return }
-        let cached = cacheDiskInfo(info)
-        let prevMount = cached.previous?.mountPath
         let identity = bindCurrentPhysicalIdentityOnQueue(info.wholeDiskBSD)
+        let cached = cacheDiskInfo(info)
+        if identity != nil { bindUnresolvedMenuVolumes(on: info.wholeDiskBSD) }
+        let prevMount = cached.previous?.mountPath
         if ExternalMediaPolicy.shouldInclude(isInternal: info.isInternal,
                                              busProtocol: info.busProtocol,
                                              isRemovable: info.isRemovable,
@@ -11008,7 +11400,7 @@ private final class DAInventory {
                 wholeDiskBSD: identity.wholeDiskBSD,
                 physicalGeneration: identity.generation,
                 mediaRegistryEntryID: identity.mediaRegistryEntryID
-            ))
+            ), connectionLidEpisodes[info.wholeDiskBSD])
         }
         if (kind == "appeared" || prevMount != info.mountPath), info.mountPath != nil, isExternalDrive(info) {
             rememberMountedSSDLayout(info)
@@ -11033,9 +11425,43 @@ private final class DAInventory {
         }
     }
 
+    // A mounted child can appear before its whole medium. Only enable an open
+    // row when the child's original registry entry is still present.
+    private func bindUnresolvedMenuVolumes(on wholeBSD: String) {
+        lock.lock()
+        let pending = disks.values.filter {
+            $0.wholeDiskBSD == wholeBSD && $0.mountPath != nil && $0.menuVolume?.identity == nil
+        }
+        lock.unlock()
+        for var child in pending {
+            guard let entry = child.mediaRegistryEntryID,
+                  currentIOMediaRegistryEntryID(bsd: child.bsd) == entry else { continue }
+            child.menuVolume = nil
+            _ = cacheDiskInfo(child)
+        }
+    }
+
     private func isExternalDrive(_ info: DiskInfo) -> Bool {
         !info.isInternal && info.busProtocol != nil &&
             !["Disk Image", "Virtual Interface", "Secure Digital"].contains(info.busProtocol)
+    }
+
+    private func mountedSSDLeaf(_ info: DiskInfo) -> MountedSSDLeaf? {
+        guard let id = info.mediaRegistryEntryID, let path = info.mountPath,
+              let generation = physicalGenerations[info.wholeDiskBSD],
+              let wholeID = physicalRegistryEntryIDs[info.wholeDiskBSD] else { return nil }
+        return MountedSSDLeaf(bsd: info.bsd, wholeBSD: info.wholeDiskBSD,
+                              generation: generation, wholeID: wholeID, mediaID: id, path: path)
+    }
+
+    // A permission error or an unreadable marker is not evidence of ordinary storage.
+    private static func hasNoBackupMarkers(at path: String) -> Bool {
+        for marker in [".com.apple.timemachine.donotpresent", "Backups.backupdb"] {
+            var st = stat()
+            guard lstat((path as NSString).appendingPathComponent(marker), &st) != 0,
+                  errno == ENOENT else { return false }
+        }
+        return true
     }
 
     /// Read the physical device tree, including other APFS containers and unmounted partitions.
@@ -11092,13 +11518,8 @@ private final class DAInventory {
             }
             guard let uuid = volume.volumeUUID, layout.volumes.insert(uuid).inserted else { return false }
             if checkMountedMarkers {
-                guard let path = volume.mountPath else { return false }
-                // Permission errors must not classify an unreadable backup root as ordinary storage.
-                for marker in [".com.apple.timemachine.donotpresent", "Backups.backupdb"] {
-                    var st = stat()
-                    guard lstat((path as NSString).appendingPathComponent(marker), &st) != 0,
-                          errno == ENOENT else { return false }
-                }
+                guard let path = volume.mountPath, Self.hasNoBackupMarkers(at: path) else { return false }
+                layout.learned[uuid] = mountedSSDLeaf(volume)
             }
             return true
         }
@@ -11121,15 +11542,80 @@ private final class DAInventory {
         return layout
     }
 
+    private func forgetSSDLayout(_ layout: SSDLayout) {
+        for sibling in layout.volumes { knownSSDLayouts.removeValue(forKey: sibling) }
+    }
+
     private func rememberMountedSSDLayout(_ info: DiskInfo) {
         guard let uuid = info.volumeUUID else { return }
-        // A former data volume may have been repurposed as a backup.
-        if let old = knownSSDLayouts[uuid] {
-            for sibling in old.volumes { knownSSDLayouts.removeValue(forKey: sibling) }
-        }
+        if let old = knownSSDLayouts[uuid] { forgetSSDLayout(old) }
         guard let layout = ssdLayout(for: info, checkMountedMarkers: true),
               layout.volumes.contains(uuid) else { return }
         for sibling in layout.volumes { knownSSDLayouts[sibling] = layout }
+    }
+
+    private func stillMounted(_ layout: SSDLayout, group: [DiskInfo]) -> Bool {
+        guard group.count == layout.volumes.count,
+              Set(group.compactMap(\.volumeUUID)) == layout.volumes else { return false }
+        return group.allSatisfy { info in
+            guard let uuid = info.volumeUUID, let leaf = layout.learned[uuid],
+                  mountedSSDLeaf(info) == leaf else { return false }
+            return currentIOMediaRegistryEntryID(bsd: leaf.bsd) == leaf.mediaID
+                && currentIOMediaRegistryEntryID(bsd: leaf.wholeBSD) == leaf.wholeID
+        }
+    }
+
+    private static func stillOrdinaryStorage(_ leaf: MountedSSDLeaf) -> Bool {
+        guard let match = IORegistryEntryIDMatching(leaf.mediaID) else { return false }
+        let media = IOServiceGetMatchingService(kIOMainPortDefault, match)
+        guard media != 0 else { return false }
+        defer { IOObjectRelease(media) }
+        if IOObjectConformsTo(media, "AppleAPFSVolume") != 0 {
+            let role = IORegistryEntryCreateCFProperty(media, "RoleValue" as CFString, nil, 0)?.takeRetainedValue()
+            guard (role as? NSNumber)?.intValue == 0 else { return false }
+        }
+        return hasNoBackupMarkers(at: leaf.path)
+    }
+
+    // Only for a complete lid snapshot. Recheck every sibling before unmount, even if DA
+    // delivered no changes since mount. Never reuse the result of a backup/exclusion check.
+    private func refreshLidSSDLayouts(in mounted: [String: DiskInfo]) {
+        let wholes = Dictionary(grouping: mounted.values.filter(isExternalDrive), by: \.wholeDiskBSD)
+        var groups: [String: [DiskInfo]] = [:]
+        for (whole, volumes) in wholes {
+            // A newly mounted sibling can be in a different synthesized APFS container.
+            // Never decide which previous layout to evict from an arbitrary first volume.
+            if wholes.count == 1 {
+                groups[whole] = volumes
+            } else if let stores = AppDelegate.protectionStores(for: whole), stores.count == 1,
+                      let store = stores.first {
+                groups[store, default: []] += volumes
+            } else {
+                // Unknown or multi-store devices cannot take the learned SSD shortcut.
+                forgetLayouts(in: volumes)
+            }
+        }
+        for group in groups.values {
+            guard let info = group.first(where: { $0.volumeUUID != nil }),
+                  let uuid = info.volumeUUID else { continue }
+            if let layout = knownSSDLayouts[uuid], stillMounted(layout, group: group) {
+                if layout.learned.contains(where: { key, leaf in
+                    ExcludedVolumes.isExcluded(key) || !Self.stillOrdinaryStorage(leaf)
+                }) {
+                    forgetSSDLayout(layout)
+                }
+            } else {
+                // Cold start, changed membership (including a UUID-less sibling), or BSD reuse.
+                forgetLayouts(in: group)
+                rememberMountedSSDLayout(info)
+            }
+        }
+    }
+
+    private func forgetLayouts(in group: [DiskInfo]) {
+        for uuid in group.compactMap(\.volumeUUID) {
+            if let old = knownSSDLayouts[uuid] { forgetSSDLayout(old) }
+        }
     }
 
     private func approveMount(_ disk: DADisk) -> Unmanaged<DADissenter>? {
@@ -11138,7 +11624,8 @@ private final class DAInventory {
               let uuid = info.volumeUUID, let known = knownSSDLayouts[uuid],
               let identity = bindCurrentPhysicalIdentityOnQueue(info.wholeDiskBSD),
               let episode = connectionLidEpisodes[info.wholeDiskBSD],
-              ssdLayout(for: info, checkMountedMarkers: false) == known else { return nil }
+              let current = ssdLayout(for: info, checkMountedMarkers: false),
+              current.media == known.media, current.volumes == known.volumes else { return nil }
         let target = SleepRemountTarget(wholeDiskBSD: identity.wholeDiskBSD, physicalGeneration: identity.generation,
                                        mediaRegistryEntryID: identity.mediaRegistryEntryID)
         guard deferReconnectMount?(target, episode) == true else { return nil }
@@ -11155,30 +11642,30 @@ private final class DAInventory {
             inventoryRevision &+= 1
         }
         let wholeBSD = removed?.wholeDiskBSD ?? BSDName.wholeDisk(from: bsd) ?? bsd
-        let physicalStillPresent = disks.values.contains { $0.wholeDiskBSD == wholeBSD }
         lock.unlock()
-        if let generation = physicalGenerations[wholeBSD],
-           let entryID = physicalRegistryEntryIDs[wholeBSD] {
+        // A child can disappear even when it was never cached (for example an APFS
+        // snapshot). Conversely, cached children may outlive a cable disconnect.
+        if physicalRegistryEntryIDs[wholeBSD] == nil &&
+            (bsd == wholeBSD || currentIOMediaRegistryEntryID(bsd: wholeBSD) == nil) {
+            // An unresolved generation cannot own a DA request, but its connection may end.
+            connectionLidEpisodes.removeValue(forKey: wholeBSD)
+            physicalGenerations.removeValue(forKey: wholeBSD)
+        } else if let generation = physicalGenerations[wholeBSD],
+           let entryID = physicalRegistryEntryIDs[wholeBSD],
+           SleepMediaDeparturePolicy.invalidatesConnection(
+            disappeared: bsd, whole: wholeBSD, expectedEntry: entryID,
+            currentEntry: currentIOMediaRegistryEntryID(bsd: wholeBSD)) {
             let token = SleepDAPhysicalToken(wholeDiskBSD: wholeBSD,
                                              generation: generation,
                                              mediaRegistryEntryID: entryID)
-            for request in pendingSleepUnmounts[token] ?? []
+            for request in pendingSleepUnmounts.removeValue(forKey: token) ?? []
             where request.finishOnce(.disconnectedBeforeCallback) {
                 log.error("DAInventory: sleep unmount physical media disappeared before callback target=\(request.target, privacy: .public) generation=\(generation, privacy: .public) mode=\(request.modeLabel, privacy: .public)")
             }
-            if !physicalStillPresent {
-                // DA callback context 가 request 를 retain 한다. Dictionary 에서는 제거해
-                // 재연결된 새 generation 이 이전 요청에 합류하지 않게 한다.
-                pendingSleepUnmounts.removeValue(forKey: token)
-            }
-            if !physicalStillPresent,
-               let mountRequest = pendingWakeMounts[token],
+            if let mountRequest = pendingWakeMounts.removeValue(forKey: token),
                mountRequest.finishOnce(.identityChangedBeforeCallback) {
-                pendingWakeMounts.removeValue(forKey: token)
                 log.error("DAInventory: wake mount physical media disappeared before callback whole=\(wholeBSD, privacy: .public) generation=\(generation, privacy: .public)")
             }
-        }
-        if !physicalStillPresent {
             connectionLidEpisodes.removeValue(forKey: wholeBSD)
             physicalGenerations.removeValue(forKey: wholeBSD)
             physicalRegistryEntryIDs.removeValue(forKey: wholeBSD)
@@ -11195,6 +11682,7 @@ private final class DAInventory {
     /// disappeared 사건의 순서를 한 큐에서 판정한다. timeout 은 DA 요청 취소가 아니므로
     /// 요청은 pending 으로 남고, 같은 physical generation 의 다음 caller 는 이를 join 한다.
     func unmountForSleep(volumePath: String,
+                         isSingleManualEject: Bool,
                          wholeDiskBSDName: String?,
                          expectedGeneration: UInt64?,
                          expectedMediaRegistryEntryID: UInt64?,
@@ -11207,10 +11695,12 @@ private final class DAInventory {
                          submissionDeadline: Date?,
                          operationID: String,
                          context: String,
+                         lidBatch: LidUnmountBatch? = nil,
                          submissionAuthorizer: SleepDAUnmountSubmissionAuthorizer? = nil)
         -> SleepDAUnmountWaitResult {
         let preparation = SleepDAUnmountPreparation(
             requestKey: requestKey,
+            isSingleManualEject: isSingleManualEject,
             volumePath: volumePath,
             wholeDiskBSDName: wholeDiskBSDName,
             expectedGeneration: expectedGeneration,
@@ -11225,8 +11715,19 @@ private final class DAInventory {
             context: context,
             submissionAuthorizer: submissionAuthorizer
         )
-        let prepared = queue.sync {
-            prepareSleepUnmountOnQueue(preparation)
+        var prepared = queue.sync {
+            prepareSleepUnmountOnQueue(preparation, lidBatch: lidBatch)
+        }
+        if case let .needsPins(identities) = prepared {
+            // Already on this disk's worker. Leave DA free to deliver normal completions,
+            // disconnects and other drives' submissions while the filesystem responds.
+            dispatchPrecondition(condition: .notOnQueue(queue))
+            guard let mounts = pinMounts(identities, for: preparation) else {
+                return .unavailable("mount identity changed or deadline expired during force preparation")
+            }
+            prepared = queue.sync {
+                prepareSleepUnmountOnQueue(preparation, lidBatch: lidBatch, pinnedInput: mounts)
+            }
         }
         return waitForPreparedSleepUnmount(prepared, timeout: timeout)
     }
@@ -11316,10 +11817,44 @@ private final class DAInventory {
         return request.wait(timeout: timeout)
     }
 
+    // Uses only immutable input and live IOMedia lookups. ARC closes partially opened,
+    // rejected and redundant (joined) handles before the caller waits for a callback.
+    private func pinMounts(_ identities: [SleepMountPin],
+                           for preparation: SleepDAUnmountPreparation) -> SleepPinnedMounts? {
+        guard let wholeBSD = preparation.wholeDiskBSDName,
+              let wholeID = preparation.expectedMediaRegistryEntryID else { return nil }
+        func isCurrent() -> Bool {
+            (preparation.submissionDeadline.map { $0 > Date() } ?? true)
+                && currentIOMediaRegistryEntryID(bsd: wholeBSD) == wholeID
+        }
+        var handles: [FileHandle] = []
+        for identity in identities {
+            guard isCurrent() else { return nil }
+            let path = identity.path
+            let fd = open(path, O_EVTONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else {
+                // No kernel unmount was attempted. DA retains its own privileges.
+                handles.removeAll()
+                break
+            }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            var fs = statfs()
+            guard fstatfs(fd, &fs) == 0,
+                  withUnsafeBytes(of: &fs.f_mntfromname, { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }) == "/dev/" + identity.bsd,
+                  let entry = identity.mediaID,
+                  currentIOMediaRegistryEntryID(bsd: identity.bsd) == entry else { return nil }
+            handles.append(handle)
+        }
+        guard isCurrent() else { return nil }
+        return SleepPinnedMounts(identities: Set(identities), handles: handles)
+    }
+
     /// Must run on `queue`. This contains the complete identity/protection/submission boundary but
     /// never waits, allowing a caller to prepare several requests atomically before callbacks run.
     private func prepareSleepUnmountOnQueue(
         _ preparation: SleepDAUnmountPreparation,
+        lidBatch: LidUnmountBatch? = nil,
+        pinnedInput: SleepPinnedMounts? = nil,
         deferRequestSubmission: Bool = false
     ) -> PreparedSleepDAUnmount {
         if session == nil {
@@ -11375,13 +11910,19 @@ private final class DAInventory {
         }
 
         func validatedMountedGroup() -> [DiskInfo]? {
+            let scope: MountedDiskScope? = preparation.isSingleManualEject ? .wholeDisk(wholeBSD) : nil
+            let batch = preparation.force ? nil : lidBatch
             guard self.physicalGenerations[wholeBSD] == expectedGeneration,
                   self.currentIOMediaRegistryEntryID(bsd: wholeBSD) == expectedMediaRegistryEntryID,
-                  let mounted = self.currentMountedDiskInfosOnQueue() else { return nil }
+                  let mounted = self.currentMountedDiskInfosOnQueue(scope: scope, lidBatch: batch) else { return nil }
             let group = mounted.values.filter { $0.wholeDiskBSD == wholeBSD && $0.mountPath != nil }
-            let protected = preparation.enforceProtectionClosure && group.contains { info in
-                ExcludedVolumes.isExcluded(info.volumeUUID) || info.isTimeMachine
-            }
+            // The experimental wave rechecks the entire inventory together before submission.
+            let protected = preparation.enforceProtectionClosure && (
+                group.contains { ExcludedVolumes.isExcluded($0.volumeUUID) || $0.isTimeMachine } ||
+                (!deferRequestSubmission && Self.hasProtectedBackingSibling(
+                    of: wholeBSD, in: mounted, lidBatch: batch, mediaID: self.currentIOMediaRegistryEntryID
+                ))
+            )
             guard SleepMountedSiblingPolicy.isSnapshotStillSafe(
                 expectedMountedVolumeBSDs: expectedMountedVolumeBSDs, currentMountedVolumeBSDs: Set(group.map(\.bsd)),
                 allowMissingExpectedSiblings: preparation.force, enforceProtectionClosure: preparation.enforceProtectionClosure,
@@ -11391,6 +11932,40 @@ private final class DAInventory {
         }
         guard let currentGroup = validatedMountedGroup() else {
             return .unavailable("mounted siblings, media identity or protection changed before unmount")
+        }
+
+        let pinned: [FileHandle]
+        if preparation.force, #available(macOS 26.0, *) {
+            let identities = currentGroup.compactMap { info in
+                info.mountPath.map { SleepMountPin(bsd: info.bsd, path: $0,
+                                                  volumeUUID: info.volumeUUID, mediaID: info.mediaRegistryEntryID) }
+            }
+            guard identities.count == currentGroup.count else {
+                return .unavailable("missing mount path before force")
+            }
+            if let pinnedInput {
+                // Normal unmount may already have removed siblings before Force began.
+                // Once pinning starts even a removal requires a new decision.
+                guard identities.count == pinnedInput.identities.count,
+                      Set(identities) == pinnedInput.identities,
+                      identities.allSatisfy({ pin in
+                          guard let id = pin.mediaID else { return false }
+                          return currentIOMediaRegistryEntryID(bsd: pin.bsd) == id
+                      }) else { return .unavailable("mounted group changed during force preparation") }
+                pinned = pinnedInput.handles
+            } else if lidBatch != nil {
+                guard !identities.isEmpty else {
+                    return .unavailable("no mounted volumes remain for lid force")
+                }
+                return .needsPins(identities)
+            } else {
+                guard let mounts = pinMounts(identities, for: preparation) else {
+                    return .unavailable("mount identity changed or deadline expired before kernel force")
+                }
+                pinned = mounts.handles
+            }
+        } else {
+            pinned = []
         }
 
         if !preparation.force {
@@ -11427,16 +12002,8 @@ private final class DAInventory {
             return .unavailable("captured physical media no longer matches \(wholeBSD)")
         }
 
-        if preparation.force {
-            guard let forceClaimLedger = preparation.forceClaimLedger else {
-                return .unavailable("Whole|Force request had no episode claim ledger")
-            }
-            // This executes on the same serial DA queue that checks/appends `pendingSleepUnmounts`.
-            // A concurrent contender therefore either joins the request above or observes this
-            // completed claim; it can never win the claim before the owner has submitted.
-            guard forceClaimLedger.claimForce(for: preparation.requestKey) else {
-                return .unavailable("The episode's Whole|Force request already completed; duplicate Force was suppressed")
-            }
+        guard !deferRequestSubmission || !preparation.force else {
+            return .unavailable("Only normal unmounts can be staged for a deferred batch")
         }
 
         let modeLabel = preparation.force ? "force" : "normal"
@@ -11453,7 +12020,6 @@ private final class DAInventory {
             ? kDADiskUnmountOptionForce
             : kDADiskUnmountOptionDefault
         let options = DADiskUnmountOptions(base | kDADiskUnmountOptionWhole)
-        var didAuthorize = false
         let submitDA = {
             let contextPointer = Unmanaged.passRetained(pending).toOpaque()
             log.notice("cycle \(preparation.operationID, privacy: .public) \(preparation.context, privacy: .public) DA \(modeLabel, privacy: .public) unmount start target=\(wholeBSD, privacy: .public) generation=\(expectedGeneration, privacy: .public) timeout=\(String(format: "%.1f", preparation.timeout), privacy: .public)s")
@@ -11472,35 +12038,15 @@ private final class DAInventory {
                 inventory.finishSleepUnmountOnQueue(pending, dissenter: dissenter)
             }, contextPointer)
         }
+        if lidBatch != nil, let deadline = preparation.submissionDeadline, deadline <= Date() {
+            return .unavailable("lid unmount deadline expired before submission")
+        }
         let commitRequest = {
             self.pendingSleepUnmounts[token, default: []].append(pending)
-            guard preparation.force, #available(macOS 26.0, *), !currentGroup.isEmpty else {
+            guard #available(macOS 26.0, *), !pinned.isEmpty else {
                 submitDA()
                 return
             }
-            // Pin every mount before dispatch. A reused path or disk number cannot redirect funmount.
-            var mounts: [FileHandle] = []
-            for info in currentGroup {
-                guard let path = info.mountPath else { submitDA(); return }
-                let fd = open(path, O_EVTONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-                guard fd >= 0 else {
-                    // No kernel request was issued. DA retains its own privileges and identity checks.
-                    submitDA()
-                    return
-                }
-                let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-                var fs = statfs()
-                guard fstatfs(fd, &fs) == 0,
-                      withUnsafeBytes(of: &fs.f_mntfromname, { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }) == "/dev/" + info.bsd,
-                      let entry = info.mediaRegistryEntryID,
-                      self.currentIOMediaRegistryEntryID(bsd: info.bsd) == entry,
-                      self.currentIOMediaRegistryEntryID(bsd: wholeBSD) == expectedMediaRegistryEntryID else {
-                    self.completeUnmount(pending, evidence: .callbackFailure(.other(0), "mount identity changed before kernel force"))
-                    return
-                }
-                mounts.append(handle)
-            }
-            let pinned = mounts
             DispatchQueue.global(qos: .userInitiated).async {
                 var failure: Int32 = 0
                 for handle in pinned {
@@ -11541,26 +12087,12 @@ private final class DAInventory {
                 }
             }
         }
-        let authorizeRequest = {
-            guard !didAuthorize else { return }
-            didAuthorize = true
+        let authorization = preparation.authorizeNewRequest {
             if !deferRequestSubmission {
                 commitRequest()
             }
         }
-        if let authorizer = preparation.submissionAuthorizer {
-            switch authorizer(preparation.force, authorizeRequest) {
-            case .submitted:
-                break
-            case let .denied(reason):
-                return .unavailable(reason)
-            }
-        } else {
-            authorizeRequest()
-        }
-        guard didAuthorize else {
-            return .unavailable("DA unmount authorizer did not submit the request")
-        }
+        if case let .denied(reason) = authorization { return .unavailable(reason) }
         guard deferRequestSubmission else { return .request(pending) }
         let abandonRequest = {}
         return .deferred(pending, submit: commitRequest, abandon: abandonRequest)
@@ -11611,7 +12143,10 @@ private final class DAInventory {
         }
     }
 
-    var hasPendingMounts: Bool { queue.sync { !pendingWakeMounts.isEmpty } }
+    var hasPendingMounts: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return mountPending
+    }
 
     func mountTarget(bsd: String, expectedEntryID: UInt64?) -> SleepRemountTarget? {
         queue.sync {
@@ -11628,9 +12163,43 @@ private final class DAInventory {
         queue.sync {
             guard physicalGenerations[target.wholeDiskBSD] == target.physicalGeneration,
                   currentIOMediaRegistryEntryID(bsd: target.wholeDiskBSD) == target.mediaRegistryEntryID,
-                  let current = currentMountedDiskInfosOnQueue() else { return [] }
+                  let current = currentMountedDiskInfosOnQueue(scope: .wholeDisk(target.wholeDiskBSD)),
+                  physicalGenerations[target.wholeDiskBSD] == target.physicalGeneration,
+                  physicalRegistryEntryIDs[target.wholeDiskBSD] == target.mediaRegistryEntryID,
+                  currentIOMediaRegistryEntryID(bsd: target.wholeDiskBSD) == target.mediaRegistryEntryID
+            else { return [] }
             return current.values.filter { $0.wholeDiskBSD == target.wholeDiskBSD }.compactMap(\.mountPath)
         }
+    }
+
+    // A separately synthesized group may have appeared since the initial filter.
+    // Avoid reading backup markers on known unrelated drives on the serial DA queue.
+    private static func hasProtectedBackingSibling(of wholeBSD: String, in mounted: [String: DiskInfo],
+                                                   lidBatch: LidUnmountBatch? = nil,
+                                                   mediaID: (String) -> UInt64? = { _ in nil }) -> Bool {
+        func stores(for bsd: String) -> Set<String>? {
+            if let cached = lidBatch?.backing[bsd], mediaID(cached.store) == cached.id {
+                return [cached.store]
+            }
+            let result = AppDelegate.protectionStores(for: bsd)
+            // Multi-store membership can change independently of the synthesized whole disk.
+            if let lidBatch, let result, result.count == 1, let store = result.first,
+               let id = mediaID(store) {
+                lidBatch.backing[bsd] = (store, id)
+            }
+            return result
+        }
+        let others = externalGroups(in: mounted).filter { $0.key != wholeBSD }
+        guard !others.isEmpty else { return false }
+        let targetStores = stores(for: wholeBSD)
+        for (other, volumes) in others {
+            if let targetStores, let backing = stores(for: other),
+               targetStores.isDisjoint(with: backing) { continue }
+            if volumes.contains(where: { ExcludedVolumes.isExcluded($0.volumeUUID) || $0.isTimeMachine }) {
+                return true
+            }
+        }
+        return false
     }
 
     // The initial eject and the final sleep check must agree about SD cards, disk
@@ -11797,6 +12366,38 @@ private final class DAInventory {
         currentIOMediaRegistryEntryID(bsd: bsd)
     }
 
+    private static func currentMediaIDs() -> Set<UInt64>? {
+        guard let matching = IOServiceMatching("IOMedia") else { return nil }
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS
+        else { return nil }
+        defer { IOObjectRelease(iterator) }
+        var ids = Set<UInt64>()
+        while case let media = IOIteratorNext(iterator), media != IO_OBJECT_NULL {
+            defer { IOObjectRelease(media) }
+            var id: UInt64 = 0
+            guard IORegistryEntryGetRegistryEntryID(media, &id) == KERN_SUCCESS else { return nil }
+            ids.insert(id)
+        }
+        return IOIteratorIsValid(iterator) != 0 ? ids : nil
+    }
+
+    // Resolve once per new connection. A late APFS container on a pre-existing SSD
+    // is not a replug, even if the container itself has a new IOMedia ID.
+    private func reconnectEpisode(wholeBSD: String, entryID: UInt64) -> UInt64? {
+        guard let startupMediaIDs, !startupMediaIDs.contains(entryID),
+              LidCloseEject.allowsEject, let episode = closedLidEpisode?(),
+              let stores = AppDelegate.protectionStores(for: wholeBSD) else { return nil }
+        for store in stores where store != wholeBSD {
+            guard let id = currentIOMediaRegistryEntryID(bsd: store),
+                  !startupMediaIDs.contains(id) else { return nil }
+            if physicalRegistryEntryIDs[store] == id && connectionLidEpisodes[store] != episode {
+                return nil
+            }
+        }
+        return episode
+    }
+
     private func currentIOMediaRegistryEntryID(bsd: String) -> UInt64? {
         guard let matching = IOServiceMatching("IOMedia") else { return nil }
         (matching as NSMutableDictionary)["BSD Name"] = bsd
@@ -11851,7 +12452,7 @@ private final class DAInventory {
             }
             nextPhysicalGeneration &+= 1
             if nextPhysicalGeneration == 0 { nextPhysicalGeneration = 1 }
-            connectionLidEpisodes[wholeBSD] = ready && LidCloseEject.allowsEject ? closedLidEpisode?() : nil
+            connectionLidEpisodes[wholeBSD] = reconnectEpisode(wholeBSD: wholeBSD, entryID: currentEntryID)
             physicalGenerations[wholeBSD] = nextPhysicalGeneration
             physicalRegistryEntryIDs[wholeBSD] = currentEntryID
             log.info("DAInventory: physical generation bound whole=\(wholeBSD, privacy: .public) generation=\(self.nextPhysicalGeneration, privacy: .public) registryEntryID=\(currentEntryID, privacy: .public)")
@@ -11866,44 +12467,71 @@ private final class DAInventory {
                                  mediaRegistryEntryID: currentEntryID)
     }
 
-    /// OS mount table을 authoritative source(권위 원본)로 사용해 현재 마운트된 모든
-    /// `/dev/disk*` volume을 persistent DA session에 동기 reconcile한다. Initial appeared
-    /// callback의 도착 시간을 completeness barrier로 오인하지 않는다.
-    private func currentMountedDiskInfosOnQueue() -> [String: DiskInfo]? {
-        guard let session else { return nil }
+    /// 마운트 표에서 대상과 형제 볼륨을 먼저 고른 뒤 DA로 경로와 장치 식별자를 다시 확인한다.
+    /// 전체 작업과 잠자기 검증, 범위를 확정하지 못한 경우에는 모든 장치를 확인한다.
+    private func mountedEntries() -> [MountedDiskScope.Entry]? {
         var mountBuffer: UnsafeMutablePointer<statfs>?
         let mountCount = getmntinfo_r_np(&mountBuffer, MNT_NOWAIT)
         defer { free(mountBuffer) }
-        guard mountCount > 0, mountBuffer != nil else { return nil }
+        guard mountCount > 0, let buffer = mountBuffer else { return nil }
 
-        var mounted: [String: DiskInfo] = [:]
-        if mountCount > 0, let mountBuffer {
-            for index in 0..<Int(mountCount) {
-                var entry = mountBuffer[index]
-                let source = withUnsafePointer(to: &entry.f_mntfromname) {
-                    $0.withMemoryRebound(to: CChar.self, capacity: Int(MNAMELEN)) {
-                        String(cString: $0)
-                    }
+        var entries: [MountedDiskScope.Entry] = []
+        for index in 0..<Int(mountCount) {
+            var entry = buffer[index]
+            let source = withUnsafePointer(to: &entry.f_mntfromname) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MNAMELEN)) {
+                    String(cString: $0)
                 }
-                guard source.hasPrefix("/dev/disk") else { continue }
-                let path = withUnsafePointer(to: &entry.f_mntonname) {
-                    $0.withMemoryRebound(to: CChar.self, capacity: Int(MNAMELEN)) {
-                        String(cString: $0)
-                    }
-                }
-                guard let disk = DADiskCreateFromVolumePath(
-                    kCFAllocatorDefault,
-                    session,
-                    URL(fileURLWithPath: path) as CFURL
-                ),
-                let info = parseDescription(disk: disk),
-                info.mountPath == path,
-                bindCurrentPhysicalIdentityOnQueue(info.wholeDiskBSD) != nil else {
-                    log.error("DAInventory: authoritative mounted volume could not be resolved source=\(source, privacy: .public) path=\(path, privacy: .public)")
-                    return nil
-                }
-                mounted[info.bsd] = info
             }
+            guard source.hasPrefix("/dev/disk") else { continue }
+            let path = withUnsafePointer(to: &entry.f_mntonname) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MNAMELEN)) {
+                    String(cString: $0)
+                }
+            }
+            entries.append((source, path))
+        }
+        return entries
+    }
+
+    private func currentMountedDiskInfosOnQueue(scope: MountedDiskScope? = nil,
+                                               lidBatch: LidUnmountBatch? = nil) -> [String: DiskInfo]? {
+        guard let session, let entries = mountedEntries() else {
+            lidBatch?.mounted = nil
+            return nil
+        }
+        // DA callbacks can trail kernel changes. Re-read MNT_NOWAIT at every submission and
+        // check IOMedia as well: a replacement can reuse both the path and the BSD name.
+        let batch = scope == nil ? lidBatch : nil
+        if let batch, let cached = batch.mounted, let revision = batch.revision,
+           isCurrentSnapshotRevision(revision), entries.elementsEqual(batch.entries, by: ==),
+           cached.values.allSatisfy({ info in
+               guard !info.isInternal || info.busProtocol == "Secure Digital" else { return true }
+               guard let id = info.mediaRegistryEntryID,
+                     let wholeID = batch.wholeIDs[info.wholeDiskBSD] else { return false }
+               return currentIOMediaRegistryEntryID(bsd: info.bsd) == id
+                   && currentIOMediaRegistryEntryID(bsd: info.wholeDiskBSD) == wholeID
+           }) {
+            return cached
+        }
+        batch?.mounted = nil
+        batch?.backing.removeAll(keepingCapacity: true)
+        let selected = scope?.select(in: entries)
+        var mounted: [String: DiskInfo] = [:]
+        for (source, path) in selected ?? entries {
+            guard let disk = DADiskCreateFromVolumePath(
+                kCFAllocatorDefault,
+                session,
+                URL(fileURLWithPath: path, isDirectory: true) as CFURL
+            ),
+            let info = parseDescription(disk: disk),
+            info.mountPath == path,
+            selected == nil || source == "/dev/" + info.bsd,
+            bindCurrentPhysicalIdentityOnQueue(info.wholeDiskBSD) != nil else {
+                log.error("DAInventory: authoritative mounted volume could not be resolved source=\(source, privacy: .public) path=\(path, privacy: .public)")
+                return nil
+            }
+            mounted[info.bsd] = info
         }
 
         var activityInventoryChanged = false
@@ -11912,9 +12540,16 @@ private final class DAInventory {
                 activityInventoryChanged = true
             }
         }
-        lock.lock()
-        ready = true
-        lock.unlock()
+        // 한 장치만 조회한 결과로 최초 전체 열거가 끝났다고 판단하지 않는다.
+        if selected == nil {
+            lock.lock()
+            ready = true
+            batch?.revision = inventoryRevision
+            lock.unlock()
+            batch?.wholeIDs = physicalRegistryEntryIDs
+            batch?.entries = entries
+            batch?.mounted = mounted
+        }
         if activityInventoryChanged {
             onInventoryChanged?(.other)
         }
@@ -11980,9 +12615,8 @@ private final class DAInventory {
             lock.unlock()
             if let wholeBSD,
                let generation = physicalGenerations[wholeBSD],
-               let entryID = physicalRegistryEntryIDs[wholeBSD]
-                    ?? currentWholeMediaRegistryEntryIDOnQueue(wholeBSD) {
-                physicalRegistryEntryIDs[wholeBSD] = entryID
+               let entryID = physicalRegistryEntryIDs[wholeBSD],
+               currentWholeMediaRegistryEntryIDOnQueue(wholeBSD) == entryID {
                 identity = SleepDiskIdentity(wholeDiskBSD: wholeBSD,
                                              generation: generation,
                                              mediaRegistryEntryID: entryID)
@@ -12000,24 +12634,13 @@ private final class DAInventory {
                   let info = parseDescription(disk: disk),
                   info.mountPath == volumePath else { return }
 
+            // A synchronous lookup can be the first observation, before DA delivers appeared.
+            guard let bound = bindCurrentPhysicalIdentityOnQueue(info.wholeDiskBSD) else { return }
             if cacheDiskInfo(info).changed {
                 onInventoryChanged?(.other)
             }
-            if physicalGenerations[info.wholeDiskBSD] == nil {
-                nextPhysicalGeneration &+= 1
-                if nextPhysicalGeneration == 0 { nextPhysicalGeneration = 1 }
-                physicalGenerations[info.wholeDiskBSD] = nextPhysicalGeneration
-            }
-            if physicalRegistryEntryIDs[info.wholeDiskBSD] == nil,
-               let entryID = currentWholeMediaRegistryEntryIDOnQueue(info.wholeDiskBSD) {
-                physicalRegistryEntryIDs[info.wholeDiskBSD] = entryID
-            }
-            guard let generation = physicalGenerations[info.wholeDiskBSD],
-                  let entryID = physicalRegistryEntryIDs[info.wholeDiskBSD] else { return }
-            identity = SleepDiskIdentity(wholeDiskBSD: info.wholeDiskBSD,
-                                         generation: generation,
-                                         mediaRegistryEntryID: entryID)
-            log.notice("DAInventory: synchronously resolved sleep identity path=\(volumePath, privacy: .public) whole=\(info.wholeDiskBSD, privacy: .public) generation=\(generation, privacy: .public)")
+            identity = bound
+            log.notice("DAInventory: synchronously resolved sleep identity path=\(volumePath, privacy: .public) whole=\(info.wholeDiskBSD, privacy: .public) generation=\(bound.generation, privacy: .public)")
         }
         return identity
     }
@@ -12043,7 +12666,7 @@ private final class DAInventory {
     /// (including hidden/non-browsable helper volumes) so an excluded or Time Machine sibling can
     /// protect the whole physical disk. Drive metadata and physical identity are captured together.
     func automaticSleepVolumeSnapshot(
-        selectedVolumePaths: Set<String>? = nil
+        selectedVolumePaths: Set<String>? = nil, forLid: Bool = false
     ) -> SleepAutomaticInventorySnapshot? {
         start()
         var snap: [String: DiskInfo] = [:]
@@ -12054,7 +12677,9 @@ private final class DAInventory {
             if session == nil {
                 startOnQueue()
             }
-            guard let mounted = currentMountedDiskInfosOnQueue() else { return }
+            let scope: MountedDiskScope? = selectedVolumePaths?.count == 1
+                ? selectedVolumePaths?.first.map(MountedDiskScope.volumePath) : nil
+            guard let mounted = currentMountedDiskInfosOnQueue(scope: scope) else { return }
             snap = mounted
             let wholeBSDs = Set(snap.values.compactMap { info -> String? in
                 guard let selectedVolumePaths else { return info.wholeDiskBSD }
@@ -12062,12 +12687,16 @@ private final class DAInventory {
                       selectedVolumePaths.contains(mountPath) else { return nil }
                 return info.wholeDiskBSD
             })
+            let checkLidLayouts = forLid && selectedVolumePaths == nil
             for wholeBSD in wholeBSDs {
                 _ = bindCurrentPhysicalIdentityOnQueue(wholeBSD)
-                if let info = mounted.values.first(where: { $0.wholeDiskBSD == wholeBSD && isExternalDrive($0) }) {
+                if !checkLidLayouts, let info = mounted.values.first(where: {
+                    $0.wholeDiskBSD == wholeBSD && isExternalDrive($0)
+                }) {
                     rememberMountedSSDLayout(info)
                 }
             }
+            if checkLidLayouts { refreshLidSSDLayouts(in: mounted) }
             generations = physicalGenerations
             entryIDs = physicalRegistryEntryIDs
             lock.lock()
@@ -12128,7 +12757,7 @@ private final class DAInventory {
     }
 
     /// nil 반환 = 인벤토리 아직 ready 아님 → 호출자가 diskutil fallback 으로.
-    func snapshot() -> (drives: [ExternalDrive], unmounted: [UnmountedExternal], revision: UInt64)? {
+    func snapshot(displayOnly: Bool = false) -> (drives: [ExternalDrive], unmounted: [UnmountedExternal], revision: UInt64)? {
         lock.lock()
         guard ready else { lock.unlock(); return nil }
         let snap = disks
@@ -12162,13 +12791,15 @@ private final class DAInventory {
                 if let content = vol.mediaContent, SystemVolumeFilter.contents.contains(content) { continue }
                 if DiskImages.isKnownDiskImageMountPath(path) { continue }
 
-                let url = URL(fileURLWithPath: path)
+                let url = URL(fileURLWithPath: path, isDirectory: true)
                 drives.append(ExternalDrive(
                     name: name,
                     url: url,
                     kind: probe.busProtocol == "Secure Digital" ? .sdCard : .disk,
                     volumeUUID: vol.volumeUUID,
-                    isTimeMachine: vol.isTimeMachine
+                    // Presentation reads the cached flag from MenuVolume on main.
+                    isTimeMachine: displayOnly ? false : vol.isTimeMachine,
+                    menuVolume: vol.menuVolume
                 ))
                 mountedWholeDiskBSDs.insert(wholeBSD)
             }
@@ -12209,6 +12840,31 @@ private final class DAInventory {
     func isCurrentSnapshotRevision(_ revision: UInt64) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return ready && inventoryRevision == revision
+    }
+
+    func isCurrentMenuVolume(_ volume: MenuVolume) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return disks[volume.bsd]?.menuVolume === volume
+    }
+
+    func isCurrentExclusionTarget(_ drive: ExternalDrive) -> Bool {
+        if let volume = drive.menuVolume { return isCurrentMenuVolume(volume) }
+        // A cold-start diskutil result may predate DA enumeration.
+        let path = drive.url.path
+        lock.lock(); defer { lock.unlock() }
+        guard let uuid = drive.volumeUUID else { return false }
+        return disks.values.contains { $0.mountPath == path && $0.volumeUUID == uuid }
+    }
+
+    func resolveMenuVolume(for drive: ExternalDrive) -> MenuVolume? {
+        let path = drive.url.path
+        let identity = sleepIdentity(at: path)
+        lock.lock(); defer { lock.unlock() }
+        return disks.values.first {
+            $0.mountPath == path && $0.menuVolume?.identity == identity &&
+                (identity != nil || (drive.volumeUUID != nil && $0.mediaRegistryEntryID != nil)) &&
+                (drive.volumeUUID == nil || $0.volumeUUID == drive.volumeUUID)
+        }?.menuVolume
     }
 
     /// mountedVolumeURLs fallback 에서 internal media(내장 매체)를 판정할 때 쓰는 read-only 조회.
@@ -12352,6 +13008,12 @@ enum LibraryAppManagement {
 /// 만약 macOS 정책 변경으로 막히면 AppleScript fallback (`scripting-targets` entitlement) 검토.
 enum LibraryAppHandler {
     private static let bundleIDs = ["com.apple.Music", "com.apple.Photos"]
+    static var hasRunningLibraryApp: Bool {
+        NSWorkspace.shared.runningApplications.contains {
+            guard !$0.isTerminated, let id = $0.bundleIdentifier else { return false }
+            return bundleIDs.contains(id)
+        }
+    }
     /// Overlapping display/system sleep requests can finish in either order. Union every accepted
     /// graceful quit until one valid wake/cancel path atomically drains the relaunch ledger.
     private static let relaunchLedger = LibraryAppRelaunchLedger()
@@ -12909,12 +13571,17 @@ extension AppDelegate: SPUUpdaterDelegate {
             version: item.displayVersionString,
             build: item.versionString
         )
-        lifecycleTelemetryController.markPendingUpdate(source: source, target: target)
+        if let controller = lifecycleTelemetryController {
+            controller.markPendingUpdate(source: source, target: target)
+        } else {
+            earlyUpdateMarker = (source, target, Date())
+        }
     }
 
     /// A canceled or failed install cannot be promoted to update_completed on a later relaunch.
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
-        lifecycleTelemetryController.clearPendingUpdate()
+        earlyUpdateMarker = nil
+        lifecycleTelemetryController?.clearPendingUpdate()
     }
 
     // 나머지 옵셔널 hook 들은 기본 동작으로 충분 — 향후 필요 시 추가:

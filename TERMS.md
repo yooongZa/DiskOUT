@@ -1,6 +1,6 @@
 # DiskOUT Terms and Conditions
 
-Effective: September 26, 2026
+Effective: December 31, 2026
 
 DiskOUT is supplied by an independent developer under the **LIMOD** brand ("LIMOD," "we," or "us"). Questions about these terms may be sent to [sukmack@gmail.com](mailto:sukmack@gmail.com) or submitted through [DiskOUT Support](https://github.com/yooongZa/DiskOUT/issues).
 
@@ -16,7 +16,7 @@ DiskOUT is a macOS utility for ejecting, mounting, and monitoring external drive
 - Monthly editions are sold during their named calendar month in Korea Standard Time (UTC+9). The optional free preview runs for the last seven days of the previous month and ends without a charge. You can continue to use and restore the edition you bought after the sale ends.
 - Premium can be moved to another Mac with the private recovery code. Moving it rebinds the purchase to the new Mac, and the previous Mac loses access after its next online verification.
 - The recovery code is a bearer credential. You must keep it private and must not publish, sell, or share it.
-- Premium requires a periodic online entitlement check. A previously verified Mac can remain active offline only until its signed lease expires, for at most 30 days.
+- DiskOUT checks purchase status periodically when online. You can use a verified purchase offline without a time limit while its verified record remains on this Mac. The app applies refunds, suspensions and transfers at the next successful online check. Older app versions may require an update for continued offline access.
 
 ## 3. Refunds and payment disputes
 

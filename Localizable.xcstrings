@@ -5367,6 +5367,24 @@
         }
       }
     },
+    "Restore Status": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Restore Status" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "구매 복원 상태" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "購入の復元状況" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "购买恢复状态" } }
+      }
+    },
+    "No active pack could be confirmed for this recovery code. Check your packs in Settings → Characters.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No active pack could be confirmed for this recovery code. Check your packs in Settings → Characters." } },
+        "ko": { "stringUnit": { "state": "translated", "value": "이 복구 코드로 사용할 수 있는 팩을 확인하지 못했습니다. 설정 → 캐릭터에서 보유한 팩을 확인하세요." } },
+        "ja": { "stringUnit": { "state": "translated", "value": "この復旧コードで利用できるパックを確認できませんでした。設定 → キャラクターでお持ちのパックをご確認ください。" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "未能确认此恢复代码对应的可用角色包。请在“设置”→“角色”中查看您拥有的角色包。" } }
+      }
+    },
     "Couldn’t Restore Purchase": {
       "extractionState": "manual",
       "localizations": {

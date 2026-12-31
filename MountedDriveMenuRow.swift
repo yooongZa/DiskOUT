@@ -7,6 +7,9 @@ final class MountedDriveMenuRow: NSView {
     private let capacity = NSTextField(labelWithString: "")
     private let ejectButton = NSButton()
     private var pressedEjectButton: Bool?
+    private var driveTitle = ""
+    private var isActive = false
+    private var titleHighlighted: Bool?
     private let onAction: (DriveMenuAction) -> Void
 
     init(name: String, icon: NSImage?, status: String?, freeSpace: String?, active: Bool,
@@ -16,19 +19,13 @@ final class MountedDriveMenuRow: NSView {
         autoresizingMask = [.width]
         setAccessibilityElement(false)
 
-        driveButton.title = [name, status].compactMap { $0 }.joined(separator: " · ")
         driveButton.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-        iconView.image = icon
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.setAccessibilityElement(false)
         driveButton.alignment = .left
         driveButton.lineBreakMode = .byTruncatingTail
         driveButton.action = #selector(openDrive)
         driveButton.setAccessibilityLabel(name)
-        driveButton.setAccessibilityHelp(help)
-        driveButton.toolTip = help
-
-        capacity.stringValue = freeSpace ?? ""
         capacity.font = .menuFont(ofSize: NSFont.smallSystemFontSize)
         capacity.setAccessibilityElement(false)
 
@@ -49,7 +46,9 @@ final class MountedDriveMenuRow: NSView {
             addSubview(view)
         }
         driveButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let idealWidth = driveButton.intrinsicContentSize.width + capacity.intrinsicContentSize.width + 100
+        update(name: name, icon: icon, status: status, freeSpace: freeSpace, active: active, help: help)
+        // Leave space for a late capacity result without moving the eject target.
+        let idealWidth = driveButton.intrinsicContentSize.width + max(112, capacity.intrinsicContentSize.width) + 100
         setFrameSize(NSSize(width: min(440, max(300, idealWidth)), height: frame.height))
         NSLayoutConstraint.activate([
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 15),
@@ -66,20 +65,55 @@ final class MountedDriveMenuRow: NSView {
             ejectButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             ejectButton.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
-        if active {
-            let title = NSMutableAttributedString(attributedString: driveButton.attributedTitle)
-            title.append(NSAttributedString(string: " ●", attributes: [.foregroundColor: NSColor.systemBlue]))
-            driveButton.attributedTitle = title
-        }
+    }
+
+    func enableActions() {
+        driveButton.isEnabled = true
+        ejectButton.isEnabled = true
+        titleHighlighted = nil
+        refreshDriveTitle(selected: enclosingMenuItem?.isHighlighted == true)
+    }
+
+    func update(name: String, icon: NSImage?, status: String?, freeSpace: String?, active: Bool, help: String) {
+        driveTitle = [name, status].compactMap { $0 }.joined(separator: " · ")
+        isActive = active
+        titleHighlighted = nil
+        refreshDriveTitle(selected: enclosingMenuItem?.isHighlighted == true)
+        iconView.image = icon
+        capacity.stringValue = freeSpace ?? ""
+        driveButton.setAccessibilityHelp(help)
+        driveButton.toolTip = help
         toolTip = help
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) { nil }
 
+    private func refreshDriveTitle(selected: Bool) {
+        guard titleHighlighted != selected else { return }
+        titleHighlighted = selected
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = driveButton.alignment
+        paragraph.lineBreakMode = driveButton.lineBreakMode
+        let textColor: NSColor = !driveButton.isEnabled ? .disabledControlTextColor :
+            (selected ? .selectedMenuItemTextColor : .labelColor)
+        let title = NSMutableAttributedString(string: driveTitle, attributes: [
+            .font: driveButton.font ?? NSFont.menuFont(ofSize: 0),
+            .paragraphStyle: paragraph,
+            .foregroundColor: textColor
+        ])
+        if isActive {
+            title.append(NSAttributedString(string: " ●", attributes: [
+                .foregroundColor: selected ? textColor : NSColor.systemBlue, .paragraphStyle: paragraph
+            ]))
+        }
+        driveButton.attributedTitle = title
+    }
+
     override func viewWillDraw() {
         let selected = enclosingMenuItem?.isHighlighted == true
         iconView.contentTintColor = selected ? .selectedMenuItemTextColor : .secondaryLabelColor
-        driveButton.contentTintColor = selected ? .selectedMenuItemTextColor : .labelColor
+        refreshDriveTitle(selected: selected)
         ejectButton.contentTintColor = selected ? .selectedMenuItemTextColor : .secondaryLabelColor
         capacity.textColor = selected ? .selectedMenuItemTextColor : .secondaryLabelColor
         super.viewWillDraw()

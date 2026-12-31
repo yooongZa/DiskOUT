@@ -115,7 +115,7 @@ DiskOUTはまず物理ディスク全体を通常の方法で取り出します�
 <details>
 <summary><b>Premium を新しい Mac に移せますか?</b></summary>
 
-はい。購入後に設定 → Premium の「復旧コードをコピー…」で recovery code(復旧コード)を保管し、新しい Mac で入力すると Premium を移行できます。移行後、以前の Mac は次回のオンライン確認で利用できなくなります。サーバーに接続できない間も、最後に検証した利用権は最大 30 日間維持されます。
+はい。購入後に設定 → Premium の「復旧コードをコピー…」で recovery code(復旧コード)を保管し、新しい Mac で入力すると Premium を移行できます。移行後、以前の Mac は次回のオンライン確認で利用できなくなります。この Mac に確認済みの購入記録が残っていれば、オフラインでも期限なく購入済みのパックを使えます。
 
 </details>
 
@@ -192,7 +192,7 @@ DiskOUTはまず物理ディスク全体を通常の方法で取り出します�
 | **ショートカット衝突自動修正** | 取り出し / マウント / 取り出してスリープのショートカットが同じ preset で保存されると衝突検出 + 別 preset に自動移動 + alert |
 | **ショートカット・権限の案内** | グローバルショートカットはアクセシビリティ権限なしで動作します。登録の競合をメニューで案内し、通知が許可されていない場合はシステム設定に移動できます |
 | **通知の詳細制御** | 全体通知、成功通知、失敗通知を個別に設定。デフォルトは全て ON。macOSのシステム設定で通知が許可されていない場合は状態を表示し、該当設定を直接開ける |
-| **多言語 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 323 個のキー。システムの優先言語リスト全体から最初の対応言語を選び、該当がない場合のみ英語にフォールバック。設定 → 一般 → Language でシステム設定または明示言語を選択可能 |
+| **多言語 (ko + en + ja + zh-Hans)** | `Localizable.xcstrings` 325 個のキー。システムの優先言語リスト全体から最初の対応言語を選び、該当がない場合のみ英語にフォールバック。設定 → 一般 → Language でシステム設定または明示言語を選択可能 |
 | **自動アップデート (Sparkle 2)** | 24 時間周期でバックグラウンドチェック。新バージョン発見時にダイアログを出さず**メニューバーアイコンに小さな systemRed `●` + メニュー内「X.Y.Z にアップデート…」項目 (同じ赤い点 prefix)** だけで表示 (gentle reminder)。ユーザーがクリックすると、状態メニューを閉じてから Sparkle の確認を開始し、確認中・アップデート案内・アップデートなし／エラーのモーダル各段階で、前面表示を限られた回数だけ再要求。EdDSA(Ed25519) + Apple Code Signing の二重検証。appcast ホスティングは GitHub Pages、DMG ホスティングは GitHub Releases — 無料運用 |
 | **ディスク別自動取り出し除外** | 設定 → ディスクで除外するボリュームを選びます。 Volume UUID 基準 (ケーブルスロットが変わっても維持)。自動 path だけ影響、明示的取り出しはそのまま。 |
 | **Time Machine 自動保護** | TM バックアップディスクを自動識別 (`Backups.backupdb` / `.com.apple.timemachine.donotpresent` 検査) → 初回登場時に自動取り出しから除外 + 1 回通知。メニューに時計アイコン + Time Machine バッジ表記 (macOS 14+、13 は括弧) |
@@ -224,7 +224,7 @@ DiskOUTはまず物理ディスク全体を通常の方法で取り出します�
 diskOUT/
 ├── AppDelegate.swift            # メインロジック (diskutil 実行、メニューキャッシュ、sleep/wake 処理)
 ├── LanguageRuntime.swift        # 言語ネゴシエーション・保存値検証・安全な再起動ポリシー
-├── Localizable.xcstrings        # ko + en + ja + zh-Hans 翻訳 (Xcode String Catalog、323 キー)
+├── Localizable.xcstrings        # ko + en + ja + zh-Hans 翻訳 (Xcode String Catalog、325 キー)
 ├── main.swift                   # 明示的 entry point (NSApp.run)
 ├── Info.plist                   # bundle metadata (xcodegen 自動生成)
 ├── DiskOUT.entitlements         # 空の plist。project.yml の entitlements 明示でハマるのを防止

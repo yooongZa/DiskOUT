@@ -25,6 +25,21 @@ private enum LanguageRuntimePolicyTests {
         expect(AppLanguagePolicy.settingsSelection(in: defaults) == "system", "missing value displays system")
         expect(AppLanguagePolicy.effectiveLanguage(in: defaults, preferredLanguages: ["fr", "ja-JP"]) == "ja", "missing value follows system")
 
+        // Inspect the same isolated app domain before and after a real language bootstrap.
+        func prepare() -> Bool {
+            AppLanguagePolicy.prepareLaunch(in: defaults, applicationID: suite as CFString) { ["ko-KR"] }
+        }
+        expect(!prepare(), "launch-generated AppleLanguages does not turn a new install into an old one")
+        expect(defaults.stringArray(forKey: AppLanguagePolicy.appleLanguagesKey) == ["ko"],
+               "the first launch still installs the language override")
+        expect(prepare(), "an existing AppleLanguages-only domain is not counted again")
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set("system", forKey: AppLanguagePolicy.settingsKey)
+        expect(prepare(), "legacy preferences count before language migration removes their key")
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set(true, forKey: "custom.disk.setting")
+        expect(prepare(), "prior non-language preferences suppress a fabricated first launch")
+
         defaults.set(["en"], forKey: AppLanguagePolicy.appleLanguagesKey)
         var staleOverrideWasRemoved = false
         let launchLanguage = AppLanguagePolicy.applyAtLaunch(in: defaults) {
@@ -64,9 +79,28 @@ private enum LanguageRuntimePolicyTests {
         let token = UUID().uuidString
         expect(AppLanguageRelaunch.token(in: ["DiskOUT", AppLanguageRelaunch.tokenArgument, token]) == token, "valid relaunch token")
         expect(AppLanguageRelaunch.token(in: ["DiskOUT", AppLanguageRelaunch.tokenArgument, "bad"]) == nil, "invalid relaunch token rejected")
+        let arguments = AppLanguageRelaunch.arguments(token: token)
+        expect(AppLanguageRelaunch.token(in: arguments) == token, "handoff retains the launch token")
+        expect(arguments.last == String(getpid()), "handoff identifies the app still holding exclusive resources")
+        expect(AppLanguageRelaunch.predecessorPID(in: arguments) == nil, "a process never waits for itself")
+        let parent = getppid()
+        let handoff = Array(arguments.dropLast()) + [String(parent)]
+        expect(AppLanguageRelaunch.predecessorPID(in: handoff) == parent, "child can observe its predecessor")
+        expect(AppLanguageRelaunch.predecessorPID(in: [AppLanguageRelaunch.predecessorArgument, String(parent)]) == nil,
+               "a PID without a valid relaunch token cannot postpone startup")
+        for invalid in ["-1", "0", "bad", "99999999999"] {
+            expect(AppLanguageRelaunch.predecessorPID(in: Array(arguments.dropLast()) + [invalid]) == nil,
+                   "reject invalid predecessor PID")
+        }
 
         var attempt = AppLanguageRelaunchAttempt()
-        expect(attempt.begin(token: "current"), "first restart begins")
+        let started = DispatchTime.now()
+        expect(attempt.begin(token: "current", now: started), "first restart begins")
+        expect(attempt.canAcceptReady(token: "current", now: started + 1), "ready within launch window")
+        expect(!attempt.canAcceptReady(token: "current", now: started + AppLanguageRelaunch.readyTimeout),
+               "stalled parent rejects late ready even if the timeout callback has not run")
+        expect(AppLanguageRelaunch.predecessorTimeout > AppLanguageRelaunch.readyTimeout,
+               "child gives the parent time to process failure first")
         expect(!attempt.begin(token: "duplicate"), "duplicate restart rejected")
         expect(!attempt.finishIfCurrent(token: "stale"), "stale callback ignored")
         expect(attempt.isInProgress, "stale callback keeps current attempt")

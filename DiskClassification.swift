@@ -16,3 +16,39 @@ enum ExternalMediaPolicy {
             && (isRemovable == true || isEjectable == true)
     }
 }
+
+/// 한 장치만 확인할 때 마운트 표에서 같은 디스크의 모든 볼륨을 고른다.
+/// 경로나 장치명이 모호하면 nil을 반환해 호출자가 전체 표를 확인하게 한다.
+enum MountedDiskScope {
+    typealias Entry = (source: String, path: String)
+
+    case volumePath(String)
+    case wholeDisk(String)
+
+    func select(in entries: [Entry]) -> [Entry]? {
+        let target: String
+        switch self {
+        case .volumePath(let path):
+            let matches = entries.filter { $0.path == path }
+            guard matches.count == 1, let whole = Self.wholeBSD(matches[0].source) else { return nil }
+            target = whole
+        case .wholeDisk(let bsd):
+            guard Self.wholeBSD("/dev/" + bsd) == bsd else { return nil }
+            target = bsd
+        }
+
+        var selected: [Entry] = []
+        for entry in entries {
+            guard let whole = Self.wholeBSD(entry.source) else { return nil }
+            if whole == target { selected.append(entry) }
+        }
+        return selected
+    }
+
+    // disk1과 disk10을 구분하고 disk3s1s1 같은 APFS 스냅샷도 포함한다.
+    private static func wholeBSD(_ source: String) -> String? {
+        guard let match = source.wholeMatch(of: #/\/dev\/(disk(?:0|[1-9][0-9]*))(?:s(?:0|[1-9][0-9]*))*/#)
+        else { return nil }
+        return String(match.1)
+    }
+}

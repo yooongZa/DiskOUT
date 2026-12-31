@@ -19,7 +19,7 @@ import Cocoa
 // 값으로 localizations 가 캐시되고, 그 후 AppleLanguages 를 set 해도 무시됨 (UI 가 한 박자 늦게
 // 바뀌는 증상). 그래서 시스템 우선 언어는 Locale.preferredLanguages 로 읽음 (Bundle 건드림 없음).
 //
-AppLanguagePolicy.applyAtLaunch(in: .standard) {
+let hadPreferencesAtLaunch = AppLanguagePolicy.prepareLaunch(in: .standard) {
     Locale.preferredLanguages
 }
 
@@ -35,6 +35,6 @@ UserDefaults.standard.register(defaults: ["NSMenuEnableActionImages": false])
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)   // run() 전에 호출 — LSUIElement + open 조합 안정화
-let delegate = AppDelegate()
+let delegate = AppDelegate(hadPreferencesAtLaunch: hadPreferencesAtLaunch)
 app.delegate = delegate
 app.run()

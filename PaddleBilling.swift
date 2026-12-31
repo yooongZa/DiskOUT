@@ -168,9 +168,19 @@ private struct PaddleRestoreRequest: Codable {
     }
 }
 
-private struct PaddleRestoreResponse: Codable {
+enum PurchaseRestoreResult: Equatable {
+    case restored, refreshed, unconfirmed, failed
+}
+
+private struct PaddleRestoreResponse: Decodable {
     let ok: Bool
     let result: String
+    let restoredActivePackIDs: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case ok, result
+        case restoredActivePackIDs = "restored_active_pack_ids"
+    }
 
     var isSuccessful: Bool {
         ok && (result == "restored" || result == "already_restored")
@@ -197,7 +207,8 @@ private struct BillingBindingCredentials {
 }
 
 protocol BillingSecureStore {
-    func data(for account: String) -> Data?
+    /// Only a confirmed missing item returns nil. Never replace credentials after a read error.
+    func data(for account: String) throws -> Data?
     @discardableResult func set(_ data: Data, for account: String) -> Bool
     @discardableResult func remove(account: String) -> Bool
 }
@@ -206,21 +217,29 @@ protocol BillingScheduledAction: AnyObject {
     func cancel()
 }
 
+enum BillingDeadline {
+    case after(TimeInterval) // Short checkout polling intervals use uptime.
+    case at(Date)            // Signed lease dates continue to advance during sleep.
+}
+
 protocol BillingScheduling: AnyObject {
     var now: Date { get }
 
     @discardableResult
-    func schedule(after delay: TimeInterval,
+    func schedule(_ deadline: BillingDeadline,
                   action: @escaping () -> Void) -> BillingScheduledAction
 }
 
 private final class MainQueueBillingScheduledAction: BillingScheduledAction {
     private var timer: DispatchSourceTimer?
 
-    init(delay: TimeInterval, action: @escaping () -> Void) {
+    init(deadline: BillingDeadline, action: @escaping () -> Void) {
         let timer = DispatchSource.makeTimerSource(queue: .main)
         self.timer = timer
-        timer.schedule(deadline: .now() + max(0, delay))
+        switch deadline {
+        case .after(let delay): timer.schedule(deadline: .now() + max(0, delay))
+        case .at(let date): timer.schedule(wallDeadline: .now() + max(0, date.timeIntervalSinceNow))
+        }
         timer.setEventHandler { [weak self] in
             guard let self, self.timer != nil else { return }
             self.timer?.setEventHandler {}
@@ -245,9 +264,9 @@ private final class MainQueueBillingScheduledAction: BillingScheduledAction {
 private final class MainQueueBillingScheduler: BillingScheduling {
     var now: Date { Date() }
 
-    func schedule(after delay: TimeInterval,
+    func schedule(_ deadline: BillingDeadline,
                   action: @escaping () -> Void) -> BillingScheduledAction {
-        MainQueueBillingScheduledAction(delay: delay, action: action)
+        MainQueueBillingScheduledAction(deadline: deadline, action: action)
     }
 }
 
@@ -258,34 +277,28 @@ struct PaddleBillingRefreshSchedule {
     let renewalLeadFraction: Double
     let maximumRenewalLeadTime: TimeInterval
     let minimumRenewalDelay: TimeInterval
-    /// A perpetual purchase still checks for a signed refund/revocation at least daily while the
-    /// app and network are available. Offline access remains bounded by the signed 30-day lease.
+    /// Keep checking for refunds and transfers without ever revoking a purchase on a timer.
     let maximumActiveRefreshInterval: TimeInterval
-    /// Failures repeat at the final interval until the signed lease actually expires.
+    /// Offline retries back off and then continue at the last interval.
     let renewalRetryDelays: [TimeInterval]
-    /// Once access has expired, recovery is deliberately finite and low-frequency. A later app
-    /// launch still performs the normal startup refresh.
-    let expiredRecoveryDelays: [TimeInterval]
 
     init(renewalLeadFraction: Double = 0.25,
          maximumRenewalLeadTime: TimeInterval = 12 * 60 * 60,
          minimumRenewalDelay: TimeInterval = 1,
          maximumActiveRefreshInterval: TimeInterval = 24 * 60 * 60,
-         renewalRetryDelays: [TimeInterval] = [15, 30, 60, 120, 300, 600, 1_800, 3_600],
-         expiredRecoveryDelays: [TimeInterval] = [60, 300, 900, 3_600, 10_800, 21_600]) {
+         renewalRetryDelays: [TimeInterval] = [15, 30, 60, 120, 300, 600, 1_800, 3_600, 10_800, 21_600]) {
         self.renewalLeadFraction = min(max(renewalLeadFraction, 0), 1)
         self.maximumRenewalLeadTime = max(0, maximumRenewalLeadTime)
         self.minimumRenewalDelay = max(0.001, minimumRenewalDelay)
         self.maximumActiveRefreshInterval = max(0.001, maximumActiveRefreshInterval)
         self.renewalRetryDelays = renewalRetryDelays.map { max(0.001, $0) }
-        self.expiredRecoveryDelays = expiredRecoveryDelays.map { max(0.001, $0) }
     }
 }
 
 final class KeychainBillingSecureStore: BillingSecureStore {
     private let service = "com.yongza.ejectdrives.paddle-billing"
 
-    func data(for account: String) -> Data? {
+    func data(for account: String) throws -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -294,8 +307,17 @@ final class KeychainBillingSecureStore: BillingSecureStore {
             kSecReturnData as String: true,
         ]
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return try Self.readResult(status: status, result: result)
+    }
+
+    static func readResult(status: OSStatus, result: CFTypeRef?) throws -> Data? {
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else {
+            let code = status == errSecSuccess ? errSecDecode : status
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(code))
+        }
+        return data
     }
 
     @discardableResult
@@ -347,8 +369,10 @@ final class PaddleBillingController {
     private let scheduler: BillingScheduling
     private let refreshSchedule: PaddleBillingRefreshSchedule
     private let purchasePollDelays: [TimeInterval]
-    private(set) var installationID: String
-    private let bindingSecret: String?
+    private(set) var installationID = ""
+    private var bindingSecret: String?
+    private var retryKeychainAfterUnlock = false
+    private var entitlementCacheUnreadable = false
     private(set) var hasPremiumAccess = false
     private(set) var entitlementStatus: PremiumEntitlementStatus = .free
     private(set) var isPurchasePolling = false
@@ -371,19 +395,22 @@ final class PaddleBillingController {
     private var restoreGeneration = 0
     private var refreshCompletions: [(Bool) -> Void] = []
     private var portalCompletions: [(URL?) -> Void] = []
-    private var restoreCompletion: ((Bool) -> Void)?
+    private var restoreCompletion: ((PurchaseRestoreResult) -> Void)?
     private var purchasePollGeneration = 0
     private var leaseGeneration = 0
     private var purchasePollTask: BillingScheduledAction?
     private var leaseRenewalTask: BillingScheduledAction?
-    private var leaseExpiryTask: BillingScheduledAction?
-    private var expiredRecoveryTask: BillingScheduledAction?
-    private var currentPremiumLeaseExpiration: Date?
-    private var hasPreviouslyGrantedLease = false
+    private var nextLeaseRenewal: (date: Date, retryIndex: Int)?
     private var isStopped = false
+
+    // A failed Keychain replacement AND deletion must not revive a revoked purchase on restart.
+    // This flag can only suppress a cache. It contains no credentials and never grants access.
+    private static let staleCacheKey = "billing.discardRevokedCache"
+    private let defaults: UserDefaults
 
     init(configuration: PaddleBillingConfiguration = PaddleBillingConfiguration(),
          secureStore: BillingSecureStore = KeychainBillingSecureStore(),
+         defaults: UserDefaults = .standard,
          session: URLSession = .shared,
          scheduler: BillingScheduling = MainQueueBillingScheduler(),
          refreshSchedule: PaddleBillingRefreshSchedule = PaddleBillingRefreshSchedule(),
@@ -391,27 +418,38 @@ final class PaddleBillingController {
          purchasePollDelays: [TimeInterval] = PaddleBillingController.defaultPurchasePollDelays) {
         self.configuration = configuration
         self.secureStore = secureStore
+        self.defaults = defaults
         self.session = session
         self.scheduler = scheduler
         self.refreshSchedule = refreshSchedule
         self.monthlyArtwork = monthlyArtwork
         self.purchasePollDelays = purchasePollDelays
-        if configuration.isConfigured {
-            let credentials = Self.loadOrCreateBindingCredentials(store: secureStore)
-            self.installationID = credentials?.installationID ?? ""
-            self.bindingSecret = credentials?.bindingSecret
-        } else {
-            // Billing is deliberately disabled until every public configuration value is
-            // present. Avoid unnecessary Keychain work on the main thread in that state.
-            self.installationID = ""
-            self.bindingSecret = nil
+        if configuration.isConfigured { loadCredentials() }
+    }
+
+    private func loadCredentials() {
+        retryKeychainAfterUnlock = false
+        do {
+            guard let credentials = try Self.loadOrCreateBindingCredentials(store: secureStore) else { return }
+            installationID = credentials.installationID
+            bindingSecret = credentials.bindingSecret
+        } catch {
+            retryKeychainAfterUnlock = Self.canRetryAfterUnlock(error)
+            billingLog.error("Billing credentials unavailable; existing Keychain items preserved")
         }
+    }
+
+    // Only retry a locked/unavailable Keychain automatically. Do not repeat an ACL denial.
+    private static func canRetryAfterUnlock(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.domain == NSOSStatusErrorDomain &&
+            [Int(errSecInteractionNotAllowed), Int(errSecNotAvailable)].contains(error.code)
     }
 
     /// Public configuration and both persistent local binding credentials are required. This
     /// prevents an orphan purchase tied to an installation identifier that disappears on relaunch.
     var isConfigured: Bool {
-        configuration.isConfigured && !installationID.isEmpty && bindingSecret != nil
+        configuration.isConfigured && !installationID.isEmpty && bindingSecret != nil && !entitlementCacheUnreadable
     }
 
     var checkoutURL: URL? {
@@ -421,6 +459,8 @@ final class PaddleBillingController {
 
     private var monthlyOffers: Set<CharacterPack> {
         let now = scheduler.now
+        // Keeping a paid pack past the check deadline must not extend a stale sales list.
+        if hasPremiumAccess, let lastCharacterPayload, now >= lastCharacterPayload.expiresAt { return [] }
         return releasedMonthlyPacks.filter { $0.saleWindow?.phase(at: now) == .onSale }
     }
 
@@ -455,14 +495,25 @@ final class PaddleBillingController {
 
     func start() {
         precondition(Thread.isMainThread)
-        guard isConfigured else { return }
+        guard configuration.isConfigured, !installationID.isEmpty, bindingSecret != nil else { return }
         isStopped = false
-        if let cached = secureStore.data(for: Self.entitlementAccount) {
-            // Retain the signed revision watermark after lease expiry, without granting access.
-            if case .characters(let previous) = verifiedPayload(from: cached, allowExpiredMetadata: true) {
-                lastCharacterPayload = previous
-            }
-            if let payload = verifiedPayload(from: cached) { apply(payload: payload) }
+        let cached: Data?
+        do {
+            cached = try secureStore.data(for: Self.entitlementAccount)
+            entitlementCacheUnreadable = false
+            retryKeychainAfterUnlock = false
+        } catch {
+            // Without the stored revision we cannot safely accept or persist a new envelope.
+            // Keep the last verified purchases in memory.
+            entitlementCacheUnreadable = true
+            retryKeychainAfterUnlock = Self.canRetryAfterUnlock(error)
+            billingLog.error("Cannot read the cached entitlement; refresh suspended")
+            return
+        }
+        if let cached, let payload = verifiedPayload(from: cached, source: .keychain) {
+            // Retain even a denial's revision so an older response cannot undo a transfer.
+            if case .characters(let previous) = payload { lastCharacterPayload = previous }
+            if !defaults.bool(forKey: Self.staleCacheKey) { apply(payload: payload) }
         }
         refresh()
     }
@@ -505,8 +556,8 @@ final class PaddleBillingController {
                       http.statusCode == 200,
                       let data,
                       data.count <= 16_384,
-                      let payload = self.verifiedPayload(from: data) else {
-                    billingLog.error("Entitlement refresh failed; keeping the last unexpired verified lease")
+                      let payload = self.verifiedPayload(from: data, source: .network) else {
+                    billingLog.error("Entitlement refresh failed; keeping the last verified purchases")
                     self.finishRefresh(success: false)
                     return
                 }
@@ -515,12 +566,18 @@ final class PaddleBillingController {
                 if case .characters(let value) = payload {
                     removesCharacterAccess = !self.ownedCharacterPacks.subtracting(value.activePacks).isEmpty
                 } else { removesCharacterAccess = false }
-                if payload.status != .active || removesCharacterAccess,
-                   !self.secureStore.remove(account: Self.entitlementAccount) {
-                    billingLog.error("Could not remove the stale granted entitlement from Keychain")
-                }
-                if !self.secureStore.set(data, for: Self.entitlementAccount) {
+                // Update in place so a partial refund never leaves a gap between delete and add.
+                if self.secureStore.set(data, for: Self.entitlementAccount) {
+                    if self.defaults.bool(forKey: Self.staleCacheKey) {
+                        self.defaults.removeObject(forKey: Self.staleCacheKey)
+                    }
+                } else {
                     billingLog.error("Could not persist verified entitlement in Keychain")
+                    if payload.status != .active || removesCharacterAccess,
+                       !self.secureStore.remove(account: Self.entitlementAccount) {
+                        self.defaults.set(true, forKey: Self.staleCacheKey)
+                        billingLog.error("Suppressed a revoked cache that Keychain could not remove")
+                    }
                 }
                 self.apply(payload: payload)
                 self.finishRefresh(success: true)
@@ -626,7 +683,7 @@ final class PaddleBillingController {
         requestPurchaseDetailsURL(completion: completion)
     }
 
-    func restorePurchase(using recoveryCode: String, completion: @escaping (Bool) -> Void) {
+    func restorePurchase(using recoveryCode: String, completion: @escaping (PurchaseRestoreResult) -> Void) {
         precondition(Thread.isMainThread)
         guard !isStopped,
               isConfigured,
@@ -634,19 +691,22 @@ final class PaddleBillingController {
               let bindingSecret,
               let url = configuration.restoreURL(),
               let requestID = persistedRestoreRequestID(for: sourceSecret) else {
-            completion(false)
+            completion(.failed)
             return
         }
 
-        guard let request = Self.makeRestoreRequest(
+        guard var request = Self.makeRestoreRequest(
             url: url,
             installationID: installationID,
             sourceSecret: sourceSecret,
             requestID: requestID,
             currentBindingSecret: bindingSecret
         ) else {
-            completion(false)
+            completion(.failed)
             return
+        }
+        if configuration.characterPacksEnabled {
+            request.setValue("2", forHTTPHeaderField: "X-DiskOUT-Restore-Schema")
         }
 
         // A newer restore request owns the shared completion. Build its immutable request first,
@@ -672,27 +732,40 @@ final class PaddleBillingController {
                       data.count <= 4_096,
                       let responsePayload = try? JSONDecoder().decode(PaddleRestoreResponse.self, from: data),
                       responsePayload.isSuccessful else {
-                    self.finishRestore(generation: generation, success: false)
+                    self.finishRestore(generation: generation, result: .failed)
                     return
                 }
 
                 // Restore acknowledgement is not an entitlement. Only the separately fetched,
                 // Ed25519-signed lease may change Premium access.
+                let priorPacks = self.ownedCharacterPacks
                 self.forceRefreshAfterRestore { [weak self] refreshSucceeded in
                     guard let self,
                           !self.isStopped,
                           self.restoreGeneration == generation else { return }
-                    let restored = refreshSucceeded && self.hasPremiumAccess
-                    if restored {
-                        self.retireCompletedRestoreAttempt()
+                    let result: PurchaseRestoreResult
+                    if !refreshSucceeded {
+                        result = .failed
+                    } else if !self.configuration.characterPacksEnabled {
+                        result = self.hasPremiumAccess ? .restored : .failed
+                    } else if let ids = responsePayload.restoredActivePackIDs {
+                        // A valid transferred purchase may cover an already-owned pack.
+                        let confirmed = self.ownedCharacterPacks.contains { ids.contains($0.rawValue) }
+                        result = confirmed ? .restored : .unconfirmed
+                    } else {
+                        // An unrelated purchase can appear during an older Worker's refresh.
+                        result = self.ownedCharacterPacks.isSubset(of: priorPacks) ? .unconfirmed : .refreshed
                     }
-                    self.finishRestore(generation: generation, success: restored)
+                    // A new ID requires purchases still bound to the source. Preserve this
+                    // ID to recheck a moved purchase after a reversal or Worker upgrade.
+                    if result == .restored { self.retireCompletedRestoreAttempt() }
+                    self.finishRestore(generation: generation, result: result)
                 }
             }
         }
         restoreTask = task
         task.resume()
-        previousCompletion?(false)
+        previousCompletion?(.failed)
     }
 
     /// Internal request factory kept deterministic so security-sensitive body/header placement can
@@ -738,14 +811,13 @@ final class PaddleBillingController {
         restoreTask = nil
         let restoreCompletion = self.restoreCompletion
         self.restoreCompletion = nil
-        restoreCompletion?(false)
+        restoreCompletion?(.failed)
         let completions = refreshCompletions
         refreshCompletions.removeAll()
         completions.forEach { $0(false) }
         cancelPurchasePolling()
         leaseGeneration += 1
         cancelLeaseTasks()
-        currentPremiumLeaseExpiration = nil
         pendingPortalCompletions.forEach { $0(nil) }
     }
 
@@ -761,11 +833,11 @@ final class PaddleBillingController {
         completions.forEach { $0(url) }
     }
 
-    private func finishRestore(generation: Int, success: Bool) {
+    private func finishRestore(generation: Int, result: PurchaseRestoreResult) {
         guard restoreGeneration == generation else { return }
         let completion = restoreCompletion
         restoreCompletion = nil
-        completion?(success)
+        completion?(result)
     }
 
     private func schedulePurchasePoll(index: Int, generation: Int) {
@@ -774,7 +846,7 @@ final class PaddleBillingController {
             setPurchasePolling(false)
             return
         }
-        purchasePollTask = scheduler.schedule(after: purchasePollDelays[index]) { [weak self] in
+        purchasePollTask = scheduler.schedule(.after(purchasePollDelays[index])) { [weak self] in
             guard let self,
                   !self.isStopped,
                   self.purchasePollGeneration == generation else { return }
@@ -794,7 +866,7 @@ final class PaddleBillingController {
         }
     }
 
-    private func verifiedPayload(from envelopeData: Data, allowExpiredMetadata: Bool = false) -> VerifiedBillingPayload? {
+    private func verifiedPayload(from envelopeData: Data, source: BillingProofSource) -> VerifiedBillingPayload? {
         guard isConfigured,
               let publicKeyData = configuration.entitlementPublicKey,
               let envelope = try? JSONDecoder().decode(SignedPremiumEntitlement.self, from: envelopeData),
@@ -804,16 +876,14 @@ final class PaddleBillingController {
               publicKey.isValidSignature(signatureData, for: payloadData) else { return nil }
         if configuration.characterPacksEnabled,
            let payload = try? Self.payloadDecoder().decode(CharacterEntitlementPayload.self, from: payloadData),
-           payload.issuedAt.timeIntervalSince(scheduler.now) <= PremiumAccessPolicy.maximumFutureIssuedAtSkew,
-           payload.accepts(installID: installationID,
-               now: allowExpiredMetadata ? min(scheduler.now, payload.expiresAt.addingTimeInterval(-0.001)) : scheduler.now,
-               previous: lastCharacterPayload) {
+           payload.accepts(installID: installationID, now: scheduler.now,
+                           previous: lastCharacterPayload, source: source) {
             return .characters(payload)
         }
         guard lastCharacterPayload == nil,
               let payload = try? Self.payloadDecoder().decode(PremiumAccessPayload.self, from: payloadData),
               PremiumAccessPolicy.acceptsLease(payload: payload, expectedInstallID: installationID,
-                  expectedPriceID: configuration.oneTimePriceID, now: scheduler.now) else { return nil }
+                  expectedPriceID: configuration.oneTimePriceID, now: scheduler.now, source: source) else { return nil }
         return .legacy(payload)
     }
 
@@ -829,8 +899,9 @@ final class PaddleBillingController {
         case .characters(let value):
             lastCharacterPayload = value
             packs = value.activePacks
-            releasedMonthlyPacks = monthlyArtwork.intersection(
-                (value.monthlySaleIDs ?? []).compactMap(CharacterPack.init(rawValue:)))
+            // A past purchase survives offline. Old checkout offers do not.
+            releasedMonthlyPacks = scheduler.now < value.expiresAt ? monthlyArtwork.intersection(
+                (value.monthlySaleIDs ?? []).compactMap(CharacterPack.init(rawValue:))) : []
         }
         setCharacterPacks(packs)
         setAccess(granted)
@@ -840,24 +911,19 @@ final class PaddleBillingController {
         let generation = leaseGeneration
         cancelLeaseTasks()
 
-        guard granted else {
-            currentPremiumLeaseExpiration = nil
-            hasPreviouslyGrantedLease = false
-            return
-        }
-
-        hasPreviouslyGrantedLease = true
-        currentPremiumLeaseExpiration = payload.expiresAt
+        guard granted else { return }
         stopPurchasePollingAfterGrant()
-        scheduleLeaseExpiry(at: payload.expiresAt, generation: generation)
         scheduleLeaseRenewal(for: payload, generation: generation)
     }
 
     private func scheduleLeaseRenewal(for payload: VerifiedBillingPayload, generation: Int) {
         let now = scheduler.now
-        let remaining = payload.expiresAt.timeIntervalSince(now)
-        guard remaining > refreshSchedule.minimumRenewalDelay else { return }
-
+        // start() always checks immediately. A years-old cache still needs a future check
+        // if that request fails, without spinning on its past expires_at date.
+        if payload.expiresAt <= now {
+            scheduleLeaseRenewalRetry(index: 0, generation: generation)
+            return
+        }
         let leaseDuration = payload.expiresAt.timeIntervalSince(payload.issuedAt)
         let renewalLead = min(
             refreshSchedule.maximumRenewalLeadTime,
@@ -868,122 +934,50 @@ final class PaddleBillingController {
             .timeIntervalSince(now)
         let expirationDrivenDelay = max(refreshSchedule.minimumRenewalDelay, desiredDelay)
         let delay = min(refreshSchedule.maximumActiveRefreshInterval, expirationDrivenDelay)
-        guard delay < remaining else { return }
-
-        leaseRenewalTask = scheduler.schedule(after: delay) { [weak self] in
-            guard let self,
-                  !self.isStopped,
-                  self.leaseGeneration == generation else { return }
-            self.leaseRenewalTask = nil
-            self.refresh { [weak self] success in
-                guard let self,
-                      !self.isStopped,
-                      self.leaseGeneration == generation else { return }
-                if !success {
-                    self.scheduleLeaseRenewalRetry(index: 0, generation: generation)
-                }
-            }
-        }
+        scheduleRenewal(at: now.addingTimeInterval(delay), retryIndex: 0, generation: generation)
     }
 
     private func scheduleLeaseRenewalRetry(index: Int, generation: Int) {
-        guard leaseGeneration == generation,
-              let expiration = currentPremiumLeaseExpiration else { return }
-        let remaining = expiration.timeIntervalSince(scheduler.now)
-        guard remaining > 0 else {
-            expireLease(generation: generation)
-            return
-        }
-        guard !refreshSchedule.renewalRetryDelays.isEmpty else { return }
+        guard leaseGeneration == generation, hasPremiumAccess else { return }
+        let delays = refreshSchedule.renewalRetryDelays
+        let delay = delays.isEmpty ? refreshSchedule.maximumActiveRefreshInterval
+            : delays[min(index, delays.count - 1)]
+        scheduleRenewal(at: scheduler.now.addingTimeInterval(max(refreshSchedule.minimumRenewalDelay, delay)),
+                        retryIndex: min(index + 1, delays.count), generation: generation)
+    }
 
-        let configuredDelay = refreshSchedule.renewalRetryDelays[
-            min(index, refreshSchedule.renewalRetryDelays.count - 1)
-        ]
-        // When a failure happens very close to expiry, retain a small chance to recover without
-        // ever allowing a retry to postpone revocation beyond the signed deadline.
-        let delay = max(
-            refreshSchedule.minimumRenewalDelay,
-            min(configuredDelay, remaining / 2)
-        )
-        guard delay < remaining else { return }
-
+    private func scheduleRenewal(at date: Date, retryIndex: Int, generation: Int) {
         leaseRenewalTask?.cancel()
-        leaseRenewalTask = scheduler.schedule(after: delay) { [weak self] in
-            guard let self,
-                  !self.isStopped,
-                  self.leaseGeneration == generation else { return }
-            self.leaseRenewalTask = nil
-            self.refresh { [weak self] success in
-                guard let self,
-                      !self.isStopped,
-                      self.leaseGeneration == generation else { return }
-                if !success {
-                    self.scheduleLeaseRenewalRetry(index: index + 1, generation: generation)
-                }
-            }
-        }
-    }
-
-    private func scheduleLeaseExpiry(at expiration: Date, generation: Int) {
-        leaseExpiryTask = scheduler.schedule(
-            after: max(0, expiration.timeIntervalSince(scheduler.now))
-        ) { [weak self] in
-            guard let self,
-                  !self.isStopped,
-                  self.leaseGeneration == generation else { return }
-            self.leaseExpiryTask = nil
-
-            let remaining = expiration.timeIntervalSince(self.scheduler.now)
-            if remaining > 0 {
-                self.scheduleLeaseExpiry(at: expiration, generation: generation)
+        nextLeaseRenewal = (date, retryIndex)
+        leaseRenewalTask = scheduler.schedule(.at(date)) { [weak self] in
+            guard let self, !self.isStopped, self.leaseGeneration == generation,
+                  self.nextLeaseRenewal?.date == date else { return }
+            if self.scheduler.now < date {
+                self.scheduleRenewal(at: date, retryIndex: retryIndex, generation: generation)
             } else {
-                self.expireLease(generation: generation)
+                self.reconcileLease()
             }
         }
     }
 
-    private func expireLease(generation: Int) {
-        guard leaseGeneration == generation,
-              currentPremiumLeaseExpiration != nil else { return }
-        // Invalidate a renewal timer that was already enqueued at the same moment as expiry.
-        // A signed response from an in-flight request may still install a new lease via apply(),
-        // but its old lifecycle completion cannot schedule more retries.
-        leaseGeneration += 1
-        let recoveryGeneration = leaseGeneration
-        currentPremiumLeaseExpiration = nil
+    /// Wake and app activation may precede delivery of an overdue wall-clock timer.
+    /// Consume the deadline before joining a refresh, so repeated signals share one request.
+    func reconcileLease() {
+        precondition(Thread.isMainThread)
+        guard !isStopped else { return }
+        if retryKeychainAfterUnlock {
+            if bindingSecret == nil { loadCredentials() }
+            if bindingSecret != nil { start() }
+            if isConfigured { onMonthlyOffersChanged?() }
+        }
+        let generation = leaseGeneration
+        guard let renewal = nextLeaseRenewal, renewal.date <= scheduler.now else { return }
+        nextLeaseRenewal = nil
         leaseRenewalTask?.cancel()
         leaseRenewalTask = nil
-        setCharacterPacks([])
-        setAccess(false)
-        entitlementStatus = .free
-
-        if hasPreviouslyGrantedLease {
-            scheduleExpiredRecovery(index: 0, generation: recoveryGeneration)
-        }
-    }
-
-    private func scheduleExpiredRecovery(index: Int, generation: Int) {
-        guard !isStopped,
-              leaseGeneration == generation,
-              hasPreviouslyGrantedLease,
-              index < refreshSchedule.expiredRecoveryDelays.count else { return }
-
-        expiredRecoveryTask?.cancel()
-        expiredRecoveryTask = scheduler.schedule(
-            after: refreshSchedule.expiredRecoveryDelays[index]
-        ) { [weak self] in
-            guard let self,
-                  !self.isStopped,
-                  self.leaseGeneration == generation else { return }
-            self.expiredRecoveryTask = nil
-            self.refresh { [weak self] success in
-                guard let self,
-                      !self.isStopped,
-                      self.leaseGeneration == generation else { return }
-                if !success {
-                    self.scheduleExpiredRecovery(index: index + 1, generation: generation)
-                }
-            }
+        refresh { [weak self] success in
+            guard let self, !self.isStopped, self.leaseGeneration == generation, !success else { return }
+            self.scheduleLeaseRenewalRetry(index: renewal.retryIndex, generation: generation)
         }
     }
 
@@ -998,12 +992,9 @@ final class PaddleBillingController {
     }
 
     private func cancelLeaseTasks() {
+        nextLeaseRenewal = nil
         leaseRenewalTask?.cancel()
         leaseRenewalTask = nil
-        leaseExpiryTask?.cancel()
-        leaseExpiryTask = nil
-        expiredRecoveryTask?.cancel()
-        expiredRecoveryTask = nil
     }
 
     private func setAccess(_ granted: Bool) {
@@ -1038,14 +1029,14 @@ final class PaddleBillingController {
 
     private static func loadOrCreateBindingCredentials(
         store: BillingSecureStore
-    ) -> BillingBindingCredentials? {
-        if let data = store.data(for: installationAccount),
-           let string = String(data: data, encoding: .utf8),
-           isValidUUIDv4(string),
-           let uuid = UUID(uuidString: string) {
-            guard let secret = loadOrCreateBindingSecretForExistingInstallation(store: store) else {
-                return nil
-            }
+    ) throws -> BillingBindingCredentials? {
+        let installation = try store.data(for: installationAccount)
+        let binding = try store.data(for: bindingSecretAccount)
+        if let data = installation {
+            guard let string = String(data: data, encoding: .utf8),
+                  isValidUUIDv4(string), let uuid = UUID(uuidString: string),
+                  let secret = try loadOrCreateBindingSecretForExistingInstallation(binding, store: store)
+            else { return nil }
             return BillingBindingCredentials(
                 installationID: uuid.uuidString.lowercased(),
                 bindingSecret: secret
@@ -1069,14 +1060,14 @@ final class PaddleBillingController {
     }
 
     private static func loadOrCreateBindingSecretForExistingInstallation(
+        _ existing: Data?,
         store: BillingSecureStore
-    ) -> String? {
-        if let data = store.data(for: bindingSecretAccount),
-           let string = String(data: data, encoding: .utf8),
-           isValidBindingSecret(string) {
+    ) throws -> String? {
+        if let data = existing {
+            guard let string = String(data: data, encoding: .utf8), isValidBindingSecret(string) else { return nil }
             // Repair credentials copied by an unreleased subscription-to-v2 migration. A normal
             // v2 credential differs from the retained legacy portal secret and remains stable.
-            if let legacyData = store.data(for: legacyPortalSecretAccount),
+            if let legacyData = try store.data(for: legacyPortalSecretAccount),
                let legacy = String(data: legacyData, encoding: .utf8),
                isValidBindingSecret(legacy),
                legacy == string {
@@ -1121,7 +1112,10 @@ final class PaddleBillingController {
         guard let bindingSecret else { return nil }
         let sourceHash = Self.sha256Hex(Data(sourceSecret.utf8))
         let targetHash = Self.sha256Hex(Data(bindingSecret.utf8))
-        if let data = secureStore.data(for: Self.restoreAttemptAccount),
+        let previous: Data?
+        do { previous = try secureStore.data(for: Self.restoreAttemptAccount) }
+        catch { return nil }
+        if let data = previous,
            let attempt = try? JSONDecoder().decode(PersistedRestoreAttempt.self, from: data),
            attempt.sourceSecretHash == sourceHash,
            attempt.targetInstallationID == installationID,
@@ -1151,7 +1145,7 @@ final class PaddleBillingController {
         // Rotate the persisted request ID as a fallback: if the same source and target participate
         // in a later transfer cycle, the already-applied idempotency key is never reused.
         billingLog.error("Could not remove the completed purchase restore request")
-        guard let data = secureStore.data(for: Self.restoreAttemptAccount),
+        guard let data = try? secureStore.data(for: Self.restoreAttemptAccount),
               let attempt = try? JSONDecoder().decode(PersistedRestoreAttempt.self, from: data) else {
             return
         }

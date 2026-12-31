@@ -435,6 +435,10 @@ private enum AppLifecycleTelemetryTests {
                                     isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let stateURL = directory.appendingPathComponent("state.json")
+        let prior = state(lastSeen: build21, pending: AppLifecyclePendingUpdate(
+            source: build21, target: build22, markedAt: AppLifecycleLaunchPlanner.timestamp(fixedDate)
+        ), events: [queuedVersionEvent()])
+        try AtomicAppLifecycleTelemetryStateStore(fileURL: stateURL).save(prior)
         let child = Process()
         child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
         child.arguments = ["--hold-lifecycle-lock", stateURL.path]
@@ -461,7 +465,17 @@ private enum AppLifecycleTelemetryTests {
         let recovered = AtomicAppLifecycleTelemetryStateStore.exclusive(fileURL: stateURL)
         expect(recovered != nil,
                "the advisory lock is recoverable after the owning process exits")
-        withExtendedLifetime(recovered) {}
+        let controller = AppLifecycleTelemetryController(
+            endpoint: nil, stateStore: recovered, session: testSession()
+        )
+        controller.recordSuccessfulLaunch(current: build22, priorAppStateExists: false, now: fixedDate)
+        controller.recordSuccessfulLaunch(current: build22, priorAppStateExists: true, now: fixedDate)
+        let next = controller.stateSnapshotForTesting()
+        expect(next?.installationID == prior.installationID, "the successor retains the installation ID")
+        expect(next?.events.map(\.type) == [.versionSeen, .versionSeen, .updateCompleted],
+               "handoff keeps the unsent queue, records the actual update once and never invents first_launch")
+        expect(next?.pendingUpdate == nil, "the new owner consumes the matching marker")
+        controller.stop()
     }
 
     private static func testOfflineRetry() {

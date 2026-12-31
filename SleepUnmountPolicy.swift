@@ -510,9 +510,21 @@ struct SleepProtectionDecision: Equatable, Sendable {
 }
 
 enum SleepProtectionPolicy {
-    static func evaluate(_ candidates: [SleepProtectionCandidate]) -> SleepProtectionDecision {
-        let unresolvedProtected = candidates.contains {
-            $0.isProtected && ($0.physicalDiskID?.isEmpty != false)
+    /// The DA whole name groups requests, but separate APFS containers can share a store.
+    /// Resolve each group only once, and only when a protected volume is present.
+    static func evaluate(_ candidates: [SleepProtectionCandidate],
+                         backingDisks: (String) -> Set<String>? = { [$0] }) -> SleepProtectionDecision {
+        var stores: [String: Set<String>] = [:]
+        var protectedStores = Set<String>()
+        var unresolvedProtected = false
+        for candidate in candidates where candidate.isProtected {
+            guard let id = candidate.physicalDiskID, !id.isEmpty,
+                  let backing = stores[id] ?? backingDisks(id), !backing.isEmpty else {
+                unresolvedProtected = true
+                break
+            }
+            stores[id] = backing
+            protectedStores.formUnion(backing)
         }
         if unresolvedProtected {
             let blocked = Set(candidates.indices.filter {
@@ -526,24 +538,32 @@ enum SleepProtectionPolicy {
                                            skippedTargetCount: skipped)
         }
 
-        let protectedDisks = Set(candidates.compactMap { candidate in
-            candidate.isProtected ? candidate.physicalDiskID : nil
-        })
+        var blocked = Set<Int>()
         let allowed = Set(candidates.indices.filter { index in
             let candidate = candidates[index]
             guard candidate.isEjectTarget,
                   !candidate.isProtected else { return false }
-            guard let diskID = candidate.physicalDiskID else {
-                // Preserve the legacy path-only attempt when no protected sibling has unresolved
-                // identity. The sleep path still rejects it later because clean DA proof needs ID.
-                return true
+            guard !protectedStores.isEmpty else { return true }
+            guard let id = candidate.physicalDiskID, !id.isEmpty,
+                  let backing = stores[id] ?? backingDisks(id), !backing.isEmpty else {
+                blocked.insert(index)
+                return false
             }
-            return !protectedDisks.contains(diskID)
+            stores[id] = backing
+            return backing.isDisjoint(with: protectedStores)
         })
         let targetCount = candidates.filter(\.isEjectTarget).count
         return SleepProtectionDecision(allowedTargetIndices: allowed,
-                                       blockedTargetIndices: [],
+                                       blockedTargetIndices: blocked,
                                        skippedTargetCount: targetCount - allowed.count)
+    }
+}
+
+enum SleepMediaDeparturePolicy {
+    /// Disappearing snapshots and child volumes do not settle a whole-media request.
+    static func invalidatesConnection(disappeared: String, whole: String,
+                                      expectedEntry: UInt64, currentEntry: UInt64?) -> Bool {
+        disappeared == whole || currentEntry != expectedEntry
     }
 }
 

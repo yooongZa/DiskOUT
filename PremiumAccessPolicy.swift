@@ -85,6 +85,20 @@ struct CharacterSaleWindow {
     }
 }
 
+/// Only a previously accepted Keychain record can outlive its delivery window.
+/// A network response must still be fresh, even when the same pack is already owned.
+enum BillingProofSource {
+    case network, keychain
+
+    func acceptsWindow(issuedAt: Date, expiresAt: Date, now: Date, active: Bool) -> Bool {
+        let duration = expiresAt.timeIntervalSince(issuedAt)
+        let maximum = active ? PremiumAccessPolicy.maximumPositiveLeaseDuration
+                             : PremiumAccessPolicy.maximumDeniedLeaseDuration
+        return issuedAt.timeIntervalSince(now) <= PremiumAccessPolicy.maximumFutureIssuedAtSkew &&
+            duration > 0 && duration <= maximum && (self == .keychain || now < expiresAt)
+    }
+}
+
 struct CharacterEntitlementPayload: Codable, Equatable {
     struct Entry: Codable, Equatable {
         let id: String
@@ -110,7 +124,8 @@ struct CharacterEntitlementPayload: Codable, Equatable {
         Set(entitlements.filter { $0.status == .active }.compactMap { CharacterPack(rawValue: $0.id) })
     }
 
-    func accepts(installID: String, now: Date, previous: CharacterEntitlementPayload? = nil) -> Bool {
+    func accepts(installID: String, now: Date, previous: CharacterEntitlementPayload? = nil,
+                 source: BillingProofSource = .network) -> Bool {
         let ids = entitlements.map(\.id)
         let products: [CharacterPack]
         switch schemaVersion {
@@ -124,13 +139,10 @@ struct CharacterEntitlementPayload: Codable, Equatable {
         }
         guard schemaVersion == 5 || monthlySaleIDs == nil else { return false }
         let expected = Set(products.map(\.rawValue))
-        let duration = expiresAt.timeIntervalSince(issuedAt)
-        let maximum = activePacks.isEmpty ? PremiumAccessPolicy.maximumDeniedLeaseDuration
-            : PremiumAccessPolicy.maximumPositiveLeaseDuration
         guard self.installID == installID, revision >= 0,
               ids.count == expected.count, Set(ids) == expected,
-              issuedAt.timeIntervalSince(now) <= PremiumAccessPolicy.maximumFutureIssuedAtSkew,
-              duration > 0, duration <= maximum, now < expiresAt else { return false }
+              source.acceptsWindow(issuedAt: issuedAt, expiresAt: expiresAt, now: now,
+                                   active: !activePacks.isEmpty) else { return false }
         if let previous, previous.installID == installID {
             guard schemaVersion >= previous.schemaVersion, revision >= previous.revision, issuedAt >= previous.issuedAt else { return false }
         }
@@ -205,26 +217,20 @@ enum PremiumAccessPolicy {
     static let maximumPositiveLeaseDuration: TimeInterval = 30 * 24 * 60 * 60
     static let maximumDeniedLeaseDuration: TimeInterval = 15 * 60
 
-    /// A cryptographically valid envelope is usable only when it is bound to this app
-    /// installation and configured price, and its lease window is currently valid.
+    /// Validate the original signed terms even when reloading a perpetual purchase.
     static func acceptsLease(
         payload: PremiumAccessPayload,
         expectedInstallID: String,
         expectedPriceID: String,
-        now: Date = Date()
+        now: Date = Date(),
+        source: BillingProofSource = .network
     ) -> Bool {
-        let leaseDuration = payload.expiresAt.timeIntervalSince(payload.issuedAt)
-        let maximumLeaseDuration = payload.status == .active
-            ? maximumPositiveLeaseDuration
-            : maximumDeniedLeaseDuration
         return payload.schemaVersion == supportedSchemaVersion &&
             payload.installID == expectedInstallID &&
             payload.priceID == expectedPriceID &&
             payload.entitlement == perpetualEntitlement &&
-            payload.issuedAt.timeIntervalSince(now) <= maximumFutureIssuedAtSkew &&
-            leaseDuration > 0 &&
-            leaseDuration <= maximumLeaseDuration &&
-            now < payload.expiresAt
+            source.acceptsWindow(issuedAt: payload.issuedAt, expiresAt: payload.expiresAt,
+                                 now: now, active: payload.status == .active)
     }
 
     static func grantsPremium(

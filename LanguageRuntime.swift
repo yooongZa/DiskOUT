@@ -71,6 +71,18 @@ enum AppLanguagePolicy {
             ?? preferredSupportedLanguage(in: preferredLanguages)
     }
 
+    /// Read only keys persisted by this app before language selection writes AppleLanguages
+    /// or removes a legacy setting. Looking up Bundle.main here would cache the old language.
+    static func prepareLaunch(in defaults: UserDefaults,
+                              applicationID: CFString = kCFPreferencesCurrentApplication,
+                              preferredLanguagesProvider: () -> [String]) -> Bool {
+        let hadPreferences = CFPreferencesCopyKeyList(
+            applicationID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost
+        ).map { CFArrayGetCount($0) > 0 } ?? false
+        applyAtLaunch(in: defaults, preferredLanguagesProvider: preferredLanguagesProvider)
+        return hadPreferences
+    }
+
     /// main.swift 전용 launch 적용. 시스템 추종 상태에서는 이전 launch 가 남긴
     /// app-domain AppleLanguages 를 먼저 제거한 뒤 실제 시스템 선호 언어를 읽어야 한다.
     /// provider 를 closure 로 받는 이유는 제거보다 먼저 Locale 값이 평가되는 순서 회귀를 막기 위함이다.
@@ -94,8 +106,24 @@ enum AppLanguagePolicy {
 }
 
 enum AppLanguageRelaunch {
+    static let readyTimeout: TimeInterval = 10
+    // Allow the original app to cancel its candidate first, even when launch was fast.
+    static let predecessorTimeout = readyTimeout + 5
     static let tokenArgument = "--diskout-language-relaunch-token"
+    static let predecessorArgument = "--diskout-language-predecessor"
     static let readyNotification = Notification.Name("com.yongza.ejectdrives.language-relaunch-ready")
+
+    static func arguments(token: String) -> [String] {
+        [tokenArgument, token, predecessorArgument, String(getpid())]
+    }
+
+    static func predecessorPID(in arguments: [String]) -> pid_t? {
+        guard token(in: arguments) != nil,
+              let index = arguments.firstIndex(of: predecessorArgument),
+              arguments.indices.contains(index + 1),
+              let pid = pid_t(arguments[index + 1]), pid > 0, pid != getpid() else { return nil }
+        return pid
+    }
 
     static func token(in arguments: [String]) -> String? {
         guard let argumentIndex = arguments.firstIndex(of: tokenArgument),
@@ -110,6 +138,7 @@ enum AppLanguageRelaunch {
 /// AppDelegate 는 이 값을 main queue 에서만 변경한다.
 struct AppLanguageRelaunchAttempt {
     private(set) var activeToken: String?
+    private var readyDeadline: DispatchTime?
 
     var isInProgress: Bool { activeToken != nil }
 
@@ -117,19 +146,26 @@ struct AppLanguageRelaunchAttempt {
         activeToken == token
     }
 
-    mutating func begin(token: String) -> Bool {
+    mutating func begin(token: String, now: DispatchTime = .now()) -> Bool {
         guard activeToken == nil else { return false }
         activeToken = token
+        readyDeadline = now + AppLanguageRelaunch.readyTimeout
         return true
+    }
+
+    func canAcceptReady(token: String, now: DispatchTime = .now()) -> Bool {
+        guard isCurrent(token: token), let readyDeadline else { return false }
+        return now < readyDeadline
     }
 
     mutating func finishIfCurrent(token: String) -> Bool {
         guard activeToken == token else { return false }
-        activeToken = nil
+        clear()
         return true
     }
 
     mutating func clear() {
         activeToken = nil
+        readyDeadline = nil
     }
 }

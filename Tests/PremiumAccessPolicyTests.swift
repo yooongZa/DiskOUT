@@ -52,6 +52,23 @@ private enum PremiumAccessPolicyTests {
 
     static func main() throws {
         expect(grants(payload(status: .active)), "active one-time entitlement grants access")
+        let muchLater = now.addingTimeInterval(400 * 86_400)
+        func cached(_ record: PremiumAccessPayload) -> Bool {
+            PremiumAccessPolicy.acceptsLease(payload: record, expectedInstallID: "this-install",
+                expectedPriceID: "pri_abcdefghijklmnopqrstuvwxyz", now: muchLater, source: .keychain)
+        }
+        expect(cached(payload()), "a previously verified perpetual record has no offline deadline")
+        expect(!PremiumAccessPolicy.acceptsLease(payload: payload(), expectedInstallID: "this-install",
+            expectedPriceID: "pri_abcdefghijklmnopqrstuvwxyz", now: muchLater, source: .network),
+            "the same expired record cannot be accepted from the network")
+        expect(!cached(payload(installID: "other")) && !cached(payload(priceID: "different")) &&
+               !cached(payload(entitlement: "subscription")), "cache still requires the original purchase binding")
+        expect(!cached(payload(expiresAt: now)) &&
+               !cached(payload(expiresAt: now.addingTimeInterval(30 * 86_400 + 1))),
+               "cache still requires a valid original signed duration")
+        let future = muchLater.addingTimeInterval(301)
+        expect(!cached(payload(issuedAt: future, expiresAt: future.addingTimeInterval(60))),
+               "future-dated records remain invalid in the cache")
 
         for status in [
             PremiumEntitlementStatus.free,

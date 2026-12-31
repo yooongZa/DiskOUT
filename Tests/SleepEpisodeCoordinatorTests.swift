@@ -1010,6 +1010,16 @@ private enum SleepEpisodeCoordinatorTests {
     }
 
     private static func testPowerBoundaryWaitsForRefreshAndRetriesAtMostOnce() {
+        for refresh in [true, false] {
+            for active in [true, false] {
+                expect(PowerBoundaryEjectPolicy.nextAction(
+                    deadlineRemaining: true, hasDifferentActiveOperation: active,
+                    inventoryRefreshPending: refresh, hasRunFreshBoundaryInventory: !refresh,
+                    lastAttemptSucceeded: false, retryAlreadyStarted: false, lidBoundaryExpired: true
+                ) == (active ? .waitForActive : .finish),
+                "opening the lid cancels both refresh and retry without dropping a newer active task")
+            }
+        }
         expect(
             PowerBoundaryEjectPolicy.nextAction(
                 deadlineRemaining: true,

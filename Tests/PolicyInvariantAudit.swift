@@ -171,7 +171,7 @@ private func checkMenuClicks() {
             precondition(action == (eject ? .eject : .openInFinder))
             for opens in [false, true] {
                 var calls: [String] = []
-                DriveMenuActionExecutor.perform(action: action, openInFinder: { calls.append("open"); return opens },
+                DriveMenuActionExecutor.perform(action: action, openInFinder: { calls.append("open"); $0(opens) },
                                                 eject: { calls.append("eject") }, notifyOpenFailure: { calls.append("error") })
                 precondition(calls == (eject ? ["eject"] : (opens ? ["open"] : ["open", "error"])))
             }

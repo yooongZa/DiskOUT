@@ -5,6 +5,9 @@ private func reconnectExpect(_ condition: @autoclosure () -> Bool, _ message: St
 
 private enum LidReconnectQA {
     static var snapshot: SleepAutomaticInventorySnapshot?
+    static var libraryApps: [(bundleIdentifier: String?, isTerminated: Bool)] = []
+    static var libraryChecks = 0
+    static var quitCalls = 0
     static let lock = NSLock()
     static var records: [(LidReconnectBatch?, [SleepUnmountRequest], SleepEpisodeForceClaimLedger)] = []
 
@@ -25,6 +28,38 @@ private enum LidReconnectQA {
 }
 
 extension AppDelegate {
+    fileprivate func verifyClosedLidStartup() {
+        sleepEpisodeCoordinator.setInitialLidState(closed: true)
+        configureSSDMountDeferral()
+        configureLidReconnectObservation()
+        let inventory = DAInventory.shared
+        let original = SleepRemountTarget(wholeDiskBSD: "disk99991", physicalGeneration: 1, mediaRegistryEntryID: 10)
+        let replug = SleepRemountTarget(wholeDiskBSD: "disk99991", physicalGeneration: 2, mediaRegistryEntryID: 20)
+        let emit = inventory.onExternalMediaObserved!
+        let episodes = inventory.startupEpisodes(original, replug)
+        emit("disk99991s1", original, episodes.old)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.55))
+        emit("disk99991s2", original, episodes.old)
+        AutoEjectPause.set(.halfHour)
+        let paused = SleepRemountTarget(wholeDiskBSD: "disk99992", physicalGeneration: 3, mediaRegistryEntryID: 30)
+        emit(nil, paused, nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        AutoEjectPause.set(nil)
+        emit("disk99992s1", paused, nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        reconnectExpect(!lidReconnectCoordinator.hasPending && !lidReconnectDrainScheduled &&
+                        LidReconnectQA.count == 0 && lidEpisodeGeneration == nil,
+                        "existing and paused connections never start the reconnect worker")
+        let token = manualDiskCommands.reserve()!
+        emit("disk99991s1", replug, episodes.new)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        let batch = lidReconnectCoordinator.takeBatch(closedLidGeneration: currentClosedLidGeneration(), enabled: true)
+        reconnectExpect(batch?.targets == [replug], "only the real replug with a reused BSD may be queued")
+        finishManualDiskCommand(ManualDiskCommandContext(token: token, results: ManualDiskResultLedger()))
+        inventory.onExternalMediaObserved = nil
+        print("Closed lid startup: PASS (existing, late volume, pause, replug with reused BSD)")
+    }
+
     fileprivate func verifyLidReconnectIntegration() {
         func target(_ bsd: String, _ generation: UInt64) -> SleepRemountTarget {
             SleepRemountTarget(wholeDiskBSD: bsd, physicalGeneration: generation,
@@ -193,6 +228,34 @@ extension AppDelegate {
         LidCloseEject.enabled = false
         pump()
         reconnectExpect(LidReconnectQA.count == 3, "turning the setting off cancels pending reconnects")
+        // Both the app list and quit operation are intercepted by the test runner.
+        LidCloseEject.enabled = true
+        LibraryAppManagement.enabled = true
+        defer { LibraryAppManagement.enabled = false }
+        func checkLibrary(_ id: String?, terminated: Bool = false, scans: Int, quits: Int) {
+            LidReconnectQA.libraryApps = id.map { [($0, terminated)] } ?? []
+            LidReconnectQA.libraryChecks = 0
+            LidReconnectQA.quitCalls = 0
+            let worker = AppDelegate()
+            let generation = worker.sleepEpisodeCoordinator.lidDidClose().generation
+            let before = LidReconnectQA.count
+            _ = worker.performSystemSleepEject(operation: "qa-library", totalStarted: Date(),
+                reason: "qa", trigger: .lidClose, forceClaims: SleepEpisodeForceClaimLedger(),
+                deadline: Date().addingTimeInterval(5), lidGeneration: generation)
+            reconnectExpect(LidReconnectQA.libraryChecks == scans && LidReconnectQA.quitCalls == quits,
+                            "library pre-scan or quit count for " + (id ?? "no apps"))
+            reconnectExpect(LidReconnectQA.count == before + 1, "always take final eject inventory")
+        }
+        checkLibrary(nil, scans: 0, quits: 0)
+        checkLibrary("com.apple.Finder", scans: 0, quits: 0)
+        checkLibrary("com.apple.Music", terminated: true, scans: 0, quits: 0)
+        checkLibrary("com.apple.Music", scans: 1, quits: 1)
+        checkLibrary("com.apple.Photos", scans: 1, quits: 1)
+        LidReconnectQA.snapshot = SleepAutomaticInventorySnapshot(volumes: [
+            volume("excluded", excluded, uuid: "QA-EXCLUDED"), volume("backup", protected, timeMachine: true)
+        ], revision: 2)
+        checkLibrary("com.apple.Photos", scans: 1, quits: 0)
+        print("Lid library checks: PASS (absent, unrelated, terminated, Music, Photos, protected only)")
         print("LidReconnectAppIntegration: PASS (completed lid episode, coalescing, manual mount, exact target, protected siblings, automatic/manual overlap, BSD reuse, force budget, open/reclose, setting cancellation)")
     }
 }
@@ -200,6 +263,8 @@ extension AppDelegate {
 // Only the isolated integration binary substitutes the kernel syscall and recognizes its
 // own disposable disk image as an external SSD. All DA requests and inventories below are real.
 private enum ImageForceQA {
+    static var layoutScans = 0
+    static var fullScans = 0
     static var handoff = false
     static var recovery: ManualEjectRecoveryAction?
     static var sleepLaunches = 0
@@ -218,9 +283,68 @@ private enum ImageForceQA {
 }
 
 extension DAInventory {
+    fileprivate func startupEpisodes(_ old: SleepRemountTarget, _ new: SleepRemountTarget)
+        -> (old: UInt64?, new: UInt64?) {
+        queue.sync {
+            startupMediaIDs = [old.mediaRegistryEntryID]
+            defer { startupMediaIDs = nil }
+            let oldEpisode = reconnectEpisode(wholeBSD: old.wholeDiskBSD, entryID: old.mediaRegistryEntryID)
+            let newEpisode = reconnectEpisode(wholeBSD: new.wholeDiskBSD, entryID: new.mediaRegistryEntryID)
+            reconnectExpect(oldEpisode == nil && newEpisode != nil, "identity, not the initial scan timer, decides")
+            return (oldEpisode, newEpisode)
+        }
+    }
+
     fileprivate func knowsImage(_ uuid: String) -> Bool {
         queue.sync { knownSSDLayouts[uuid] != nil }
     }
+    fileprivate func checkLidInventory(_ uuid: String) -> String {
+        queue.sync {
+            let batch = LidUnmountBatch()
+            ImageForceQA.fullScans = 0
+            guard let mounted = currentMountedDiskInfosOnQueue(lidBatch: batch),
+                  let disk = mounted.values.first(where: { $0.volumeUUID == uuid }),
+                  currentMountedDiskInfosOnQueue(lidBatch: batch) != nil else { return "missing" }
+            let stable = ImageForceQA.fullScans
+            batch.wholeIDs[disk.wholeDiskBSD] = 0
+            guard currentMountedDiskInfosOnQueue(lidBatch: batch) != nil else { return "lost" }
+            let changed = ImageForceQA.fullScans
+            ImageForceQA.layoutScans = 0
+            refreshLidSSDLayouts(in: mounted)
+            let known = knownSSDLayouts[uuid] != nil
+            return "stable=\(stable) changed=\(changed) layout=\(ImageForceQA.layoutScans) known=\(known)"
+        }
+    }
+
+    // Only the runner's temporary image participates. The two extra labels model
+    // a mixed listing while the *real* mounted root has just acquired a backup marker.
+    fileprivate func checkChangedSiblings(_ uuid: String, cold: Bool) -> String {
+        queue.sync {
+            guard let mounted = currentMountedDiskInfosOnQueue(),
+                  let disk = mounted.values.first(where: { $0.volumeUUID == uuid }),
+                  let layout = knownSSDLayouts[uuid] else { return "missing" }
+            if cold {
+                forgetSSDLayout(layout)
+                ImageForceQA.layoutScans = 0
+                refreshLidSSDLayouts(in: mounted)
+                return ImageForceQA.layoutScans == 1 && knownSSDLayouts[uuid] != nil ? "learned" : "failed"
+            }
+            for extraID: String? in [nil, "QA-UNLEARNED"] {
+                let other = DiskInfo(bsd: "qa-unmounted-sibling", wholeDiskBSD: disk.wholeDiskBSD,
+                    mediaRegistryEntryID: nil, isWholeDisk: false, isInternal: false,
+                    isRemovable: disk.isRemovable, isEjectable: disk.isEjectable,
+                    busProtocol: disk.busProtocol, mountPath: disk.mountPath,
+                    volumeName: disk.volumeName, volumeUUID: extraID, mediaContent: disk.mediaContent)
+                for order in [[disk, other], [other, disk]] {
+                    knownSSDLayouts[uuid] = layout
+                    refreshLidSSDLayouts(in: Dictionary(uniqueKeysWithValues: order.map { ($0.bsd, $0) }))
+                    guard knownSSDLayouts[uuid] == nil else { return "stale" }
+                }
+            }
+            return "evicted"
+        }
+    }
+
     fileprivate func mountedBackup(_ uuid: String) -> Bool {
         queue.sync { currentMountedDiskInfosOnQueue()?.values.first { $0.volumeUUID == uuid }?.isTimeMachine == true }
     }
@@ -241,6 +365,8 @@ extension AppDelegate {
         reply("READY")
         while let command = readLine() {
             switch command {
+            case "cold", "mixed": reply(inventory.checkChangedSiblings(uuid, cold: command == "cold"))
+            case "lid-inventory": reply(inventory.checkLidInventory(uuid))
             case "known": reply(inventory.knowsImage(uuid) ? "yes" : "no")
             case let line where line.hasPrefix("backup:"):
                 reply(inventory.mountedBackup(String(line.dropFirst("backup:".count))) ? "yes" : "no")
@@ -508,6 +634,7 @@ private enum LidReconnectQAMain {
            let path = ProcessInfo.processInfo.environment["DISKOUT_QA_PATH"] {
             AppDelegate().verifyImageCommands(uuid: uuid, path: path)
         } else {
+            AppDelegate().verifyClosedLidStartup()
             AppDelegate().verifyLidReconnectIntegration()
         }
     }

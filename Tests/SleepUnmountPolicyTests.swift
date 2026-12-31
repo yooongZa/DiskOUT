@@ -33,6 +33,7 @@ private final class IntRecorder: @unchecked Sendable {
 @main
 private enum SleepUnmountPolicyTests {
     static func main() {
+        testProtectionAcrossContainersAndChildDeparture()
         testTwoVolumesOnOneDiskProduceOneRequest()
         testSeparateDisksRemainSeparateStableGroups()
         testSameBSDWithNewGenerationDoesNotJoinOldMedia()
@@ -609,6 +610,34 @@ private enum SleepUnmountPolicyTests {
         tracker.whenIdle { recorder.append(2) }
         expect(recorder.snapshot == [1, 2],
                "an already-idle tracker must continue synchronously")
+    }
+
+    private static func testProtectionAcrossContainersAndChildDeparture() {
+        let candidates: [SleepProtectionCandidate] = [
+            .init(physicalDiskID: "disk5", isEjectTarget: false, isProtected: true),
+            .init(physicalDiskID: "disk4", isEjectTarget: true, isProtected: false),
+            .init(physicalDiskID: "disk6", isEjectTarget: true, isProtected: false),
+            .init(physicalDiskID: "disk7", isEjectTarget: true, isProtected: false),
+            .init(physicalDiskID: "disk8", isEjectTarget: true, isProtected: false)
+        ]
+        let stores: [String: Set<String>] = ["disk5": ["disk4", "disk9"], "disk4": ["disk4"],
+                                            "disk6": ["disk9"], "disk7": ["disk7"]]
+        let decision = SleepProtectionPolicy.evaluate(candidates) { stores[$0] }
+        expect(decision.allowedTargetIndices == [3] && decision.blockedTargetIndices == [4],
+               "both physical stores, including a separate APFS group, must stay mounted")
+        let unresolved = SleepProtectionPolicy.evaluate(candidates) { _ in nil }
+        expect(unresolved.allowedTargetIndices.isEmpty && unresolved.blockedTargetIndices == [1, 2, 3, 4],
+               "an unresolved protected device must never permit destructive submission")
+        for child in ["disk5s1", "disk5s1s1"] {
+            expect(!SleepMediaDeparturePolicy.invalidatesConnection(disappeared: child, whole: "disk5",
+                    expectedEntry: 71, currentEntry: 71), "child removal cannot settle a live request")
+            for entry: UInt64? in [nil, 72] {
+                expect(SleepMediaDeparturePolicy.invalidatesConnection(disappeared: child, whole: "disk5",
+                        expectedEntry: 71, currentEntry: entry), "missing or replaced media must invalidate")
+            }
+        }
+        expect(SleepMediaDeparturePolicy.invalidatesConnection(disappeared: "disk5", whole: "disk5",
+                expectedEntry: 71, currentEntry: 71), "whole disappearance ends the generation")
     }
 
     private static func testHiddenProtectedSiblingBlocksVisibleWholeDiskTarget() {

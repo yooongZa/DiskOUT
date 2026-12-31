@@ -282,8 +282,7 @@ final class CancelableOperationRegistry: @unchecked Sendable {
     }
 }
 
-/// URLSession cancellation and completion can race. This gate guarantees that public completion
-/// semantics remain exactly once even when a disabled request is canceled before it starts.
+/// Only the first completion wins, even when a request is canceled concurrently.
 final class OneShotBooleanCallback: @unchecked Sendable {
     private let lock = NSLock()
     private var callback: ((Bool) -> Void)?
@@ -331,14 +330,15 @@ enum DriveMenuActionPolicy {
 
 enum DriveMenuActionExecutor {
     static func perform(action: DriveMenuAction,
-                        openInFinder: () -> Bool,
+                        openInFinder: (@escaping (Bool) -> Void) -> Void,
                         eject: () -> Void,
-                        notifyOpenFailure: () -> Void) {
+                        notifyOpenFailure: @escaping () -> Void) {
         switch action {
         case .openInFinder:
-            if !openInFinder() {
-                notifyOpenFailure()
+            let completion = OneShotBooleanCallback { opened in
+                if !opened { notifyOpenFailure() }
             }
+            openInFinder(completion.call)
         case .eject:
             eject()
         }

@@ -587,15 +587,6 @@ final class AppLifecycleTelemetryController {
         return components.url
     }
 
-    func priorAppStateExists(
-        bundleIdentifier: String? = Bundle.main.bundleIdentifier,
-        defaults: UserDefaults = .standard
-    ) -> Bool {
-        if stateStore?.exists == true { return true }
-        guard let bundleIdentifier else { return true }
-        return !(defaults.persistentDomain(forName: bundleIdentifier) ?? [:]).isEmpty
-    }
-
     func recordSuccessfulLaunch(
         current: AppLifecycleBuild,
         priorAppStateExists: Bool,
@@ -606,7 +597,7 @@ final class AppLifecycleTelemetryController {
             let next = AppLifecycleLaunchPlanner.applyingSuccessfulLaunch(
                 to: self.state,
                 current: current,
-                priorAppStateExists: priorAppStateExists,
+                priorAppStateExists: priorAppStateExists || self.stateStore?.exists == true,
                 now: now
             )
             guard let next else { return }

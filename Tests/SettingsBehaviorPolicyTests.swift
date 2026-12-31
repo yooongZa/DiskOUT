@@ -35,6 +35,7 @@ private enum SettingsBehaviorPolicyTests {
         testCancelableRegistryBoundaries()
         testOneShotCallbackUnderConcurrency()
         testDriveMenuActionRequiresExactEjectClick()
+        testDelayedFinderOpenDoesNotBlockOtherDrives()
         print("SettingsBehaviorPolicyTests: PASS")
     }
 
@@ -278,7 +279,7 @@ private enum SettingsBehaviorPolicyTests {
         var notificationCount = 0
         DriveMenuActionExecutor.perform(
             action: .openInFinder,
-            openInFinder: { openCount += 1; return true },
+            openInFinder: { openCount += 1; $0(true) },
             eject: { ejectCount += 1 },
             notifyOpenFailure: { notificationCount += 1 }
         )
@@ -287,7 +288,7 @@ private enum SettingsBehaviorPolicyTests {
 
         DriveMenuActionExecutor.perform(
             action: .openInFinder,
-            openInFinder: { openCount += 1; return false },
+            openInFinder: { openCount += 1; $0(false) },
             eject: { ejectCount += 1 },
             notifyOpenFailure: { notificationCount += 1 }
         )
@@ -296,11 +297,36 @@ private enum SettingsBehaviorPolicyTests {
 
         DriveMenuActionExecutor.perform(
             action: .eject,
-            openInFinder: { openCount += 1; return false },
+            openInFinder: { openCount += 1; $0(false) },
             eject: { ejectCount += 1 },
             notifyOpenFailure: { notificationCount += 1 }
         )
         expect((openCount, ejectCount, notificationCount) == (2, 1, 1),
                "eject action preserves the existing eject path without opening Finder")
+    }
+
+    private static func testDelayedFinderOpenDoesNotBlockOtherDrives() {
+        var pending: ((Bool) -> Void)?
+        var events: [String] = []
+        DriveMenuActionExecutor.perform(
+            action: .openInFinder,
+            openInFinder: { pending = $0 },
+            eject: { events.append("card eject") },
+            notifyOpenFailure: { events.append("card error") }
+        )
+        expect(pending != nil && events.isEmpty, "a pending Finder request has no immediate side effects")
+
+        for action in [DriveMenuAction.openInFinder, .eject] {
+            DriveMenuActionExecutor.perform(
+                action: action,
+                openInFinder: { finish in events.append("SSD open"); finish(true) },
+                eject: { events.append("SSD eject") },
+                notifyOpenFailure: { events.append("SSD error") }
+            )
+        }
+        expect(events == ["SSD open", "SSD eject"], "other drives can open and eject before Finder replies")
+        pending?(false)
+        pending?(false)
+        expect(events == ["SSD open", "SSD eject", "card error"], "only the first late failure is reported")
     }
 }

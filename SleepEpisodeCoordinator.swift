@@ -414,9 +414,11 @@ enum PowerBoundaryEjectPolicy {
                            inventoryRefreshPending: Bool,
                            hasRunFreshBoundaryInventory: Bool,
                            lastAttemptSucceeded: Bool,
-                           retryAlreadyStarted: Bool) -> PowerBoundaryEjectAction {
+                           retryAlreadyStarted: Bool,
+                           lidBoundaryExpired: Bool = false) -> PowerBoundaryEjectAction {
         guard deadlineRemaining else { return .finish }
         if hasDifferentActiveOperation { return .waitForActive }
+        guard !lidBoundaryExpired else { return .finish }
         if inventoryRefreshPending || !hasRunFreshBoundaryInventory {
             return .refreshInventory
         }
